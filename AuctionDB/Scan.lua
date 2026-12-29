@@ -516,6 +516,7 @@ local browse, ourBrowse, foreignList
 -- Wait only for outstanding work. The deadline recovers from a dropped response.
 local pendingUntil, queued = 0, 0
 local RESUME_DELAY = 3
+local POST_TIMEOUT = 10
 local function answered() pendingUntil = 0 end
 local function ready() queued = 0 end
 -- Space sends, not replies. A slow response already paid the interval.
@@ -563,10 +564,25 @@ local function endPauseTime(job)
   job.nextPage = math.max(job.nextPage, GetTime())
 end
 
+local function postStarted()
+  if not browse or not browse.userPaused then return end
+  browse.pendingPosts = (browse.pendingPosts or 0) + 1
+  browse.lastPostAt = GetTime()
+  browse.resumeAt = nil
+  ADB:Fire("SCAN_STATE")
+end
+
 local function saleCompleted()
   answered()
   if browse and browse.userPaused then
-    browse.resumeAt = GetTime() + RESUME_DELAY
+    browse.pendingPosts = math.max(0, (browse.pendingPosts or 0) - 1)
+    if browse.pendingPosts == 0 then
+      browse.lastPostAt = nil
+      browse.resumeAt = GetTime() + RESUME_DELAY
+    else
+      browse.resumeAt = nil
+    end
+    ADB:Fire("SCAN_STATE")
   end
 end
 
@@ -574,6 +590,8 @@ function ADB:PauseTotals()
   if not browse or browse.userPaused then return end
   browse.sellIgnored = nil
   browse.userPaused = true
+  browse.pendingPosts = 0
+  browse.lastPostAt = nil
   browse.pausedAt = browse.pausedAt or GetTime()
   browse.resumeAt = nil
   self:Fire("SCAN_STATE")
@@ -583,6 +601,8 @@ function ADB:ResumeTotals()
   if not browse or not isPaused(browse) then return end
   browse.userPaused = false
   browse.sellPaused = false
+  browse.pendingPosts = 0
+  browse.lastPostAt = nil
   browse.sellIgnored = sellVisible()
   endPauseTime(browse)
   self:Fire("SCAN_STATE")
@@ -657,10 +677,20 @@ function ADB:BrowseTotals(e)
   local function watch()
     if browse ~= job then return end
     local now = GetTime()
+    if job.userPaused and (job.pendingPosts or 0) > 0 and job.lastPostAt and now - job.lastPostAt >= POST_TIMEOUT then
+      -- Recover if a post was rejected and never fired AUCTION_HOUSE_AUCTION_CREATED.
+      job.pendingPosts = 0
+      job.lastPostAt = nil
+      job.resumeAt = now + RESUME_DELAY
+      self:Fire("SCAN_STATE")
+    end
     if job.userPaused and job.resumeAt and now >= job.resumeAt then
       job.userPaused = false
-      job.resumeAt = nil
-      if not job.sellPaused then endPauseTime(job) end
+      job.sellPaused = false
+      job.pendingPosts = 0
+      job.lastPostAt = nil
+      job.sellIgnored = sellVisible()
+      endPauseTime(job)
       self:Fire("SCAN_STATE")
     end
     local paused = isPaused(job)
@@ -841,9 +871,17 @@ for _, fn in ipairs({"SendBrowseQuery", "RequestMoreBrowseResults", "SearchForFa
   if AH[fn] then hooksecurefunc(AH, fn, function() yieldAH(true) end) end
 end
 for _, fn in ipairs({"SendSearchQuery", "SendSellSearchQuery", "RequestMoreItemSearchResults",
-  "RequestMoreCommoditySearchResults", "PostItem", "PostCommodity", "CancelAuction", "PlaceBid",
+  "RequestMoreCommoditySearchResults", "CancelAuction", "PlaceBid",
   "StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "QueryOwnedAuctions", "QueryBids"}) do
   if AH[fn] then hooksecurefunc(AH, fn, function() yieldAH(false) end) end
+end
+for _, fn in ipairs({"PostItem", "PostCommodity"}) do
+  if AH[fn] then
+    hooksecurefunc(AH, fn, function()
+      yieldAH(false)
+      postStarted()
+    end)
+  end
 end
 for _, event in ipairs({"ITEM_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_UPDATED",
   "AUCTION_CANCELED", "OWNED_AUCTIONS_UPDATED",
@@ -938,6 +976,9 @@ end
 function ADB:ScanProgress()
   if browse then
     local reason = pauseReason() or (browse.sent and "Receiving") or "Next page"
+    if (browse.pendingPosts or 0) > 0 then
+      reason = ("Waiting for %d post%s"):format(browse.pendingPosts, browse.pendingPosts == 1 and "" or "s")
+    end
     return ("%s  -  Pages %d  -  %ds%s"):format(browse.e.fallback and "Browse recovery" or "Totals",browse.pages,
       math.floor(GetTime() - browse.start), reason and ("  -  " .. reason) or "")
   end
@@ -1030,7 +1071,7 @@ ADB:Listen("AH_SHOW", function(self)
   bar:Hide()
   local pauseBtn = CreateFrame("Button", nil, AuctionHouseFrame, "UIPanelButtonTemplate")
   pauseBtn:SetFrameLevel(b:GetFrameLevel() + 1)
-  pauseBtn:SetSize(64, 22)
+  pauseBtn:SetSize(96, 22)
   pauseBtn:SetPoint("RIGHT", bar, "LEFT", -4, 0)
   pauseBtn:SetScript("OnClick", function()
     if isPaused(browse) then
@@ -1043,10 +1084,15 @@ ADB:Listen("AH_SHOW", function(self)
     GameTooltip:SetOwner(pauseBtn, "ANCHOR_LEFT")
     GameTooltip:SetText("AuctionDB")
     if isPaused(browse) then
-      GameTooltip:AddLine(browse.sellPaused and "Paused automatically on the Sell tab. Click to resume now." or
-        "Resume scanning (also resumes automatically after posting)", 1, 1, 1, true)
+      if (browse.pendingPosts or 0) > 0 then
+        GameTooltip:AddLine(("Waiting for %d auction post%s to finish before resuming."):format(
+          browse.pendingPosts, browse.pendingPosts == 1 and "" or "s"), 1, 1, 1, true)
+      else
+        GameTooltip:AddLine(browse.sellPaused and "Paused on the Sell tab. Click to resume now." or
+          "Paused until all items you list finish posting. Click to resume now.", 1, 1, 1, true)
+      end
     else
-      GameTooltip:AddLine("Pause scan to post or buy items (pauses automatically on the Sell tab)", 1, 1, 1, true)
+      GameTooltip:AddLine("Pause scan until all items you hit Sell on finish posting", 1, 1, 1, true)
     end
     GameTooltip:Show()
   end)
@@ -1076,7 +1122,7 @@ ADB:Listen("AH_SHOW", function(self)
     if moving then glow:Show() else glow:Hide() end
     b:SetEnabled(enabled)
     if browse then
-      pauseBtn:SetText(isPaused(browse) and "Resume" or "Pause")
+      pauseBtn:SetText(isPaused(browse) and "Resume" or "Pause till sell")
       pauseBtn:Show()
     else
       if GameTooltip:IsOwned(pauseBtn) then GameTooltip:Hide() end
@@ -1086,7 +1132,11 @@ ADB:Listen("AH_SHOW", function(self)
       b:SetAlpha(0)
       bar:SetValue(fraction or 0)
       if browse then
-        label:SetText(isPaused(browse) and "Paused" or (reason and "Paused" or "Updating prices..."))
+        if (browse.pendingPosts or 0) > 0 then
+          label:SetText(("Posting %d..."):format(browse.pendingPosts))
+        else
+          label:SetText(isPaused(browse) and "Paused" or (reason and "Paused" or "Updating prices..."))
+        end
       elseif self.scanState == "saving_browse" or self.scanState == "saving_totals" then
         label:SetText("Saving prices...")
       elseif fraction then
@@ -1123,7 +1173,10 @@ ADB:AddCommand("stoptotals", function(self) self:StopTotals("stopped manually") 
   "stoptotals - end the current correction pass")
 ADB:AddCommand("pause", function(self)
   if browse then self:PauseTotals() else self:Print("No active browse scan to pause") end
-end, "pause - pause the current scan while selling or buying")
+end, "pause - pause the current scan until your posts finish")
+ADB:AddCommand("pausesell", function(self)
+  if browse then self:PauseTotals() else self:Print("No active browse scan to pause") end
+end, "pausesell - alias for pause")
 ADB:AddCommand("resume", function(self)
   if browse then self:ResumeTotals() else self:Print("No paused scan to resume") end
 end, "resume - resume a paused scan")
