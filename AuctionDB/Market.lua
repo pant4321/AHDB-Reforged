@@ -1,6 +1,6 @@
 -- Saved market browser. No auction queries.
 local _, A = ...
-local win
+local win, updateSidebar
 -- Keep names and ordering across opens. Prices stay in the authoritative history.
 local cache
 local function price(row)
@@ -13,6 +13,7 @@ local function describe(r)
   if r.loaded or cache.pending[r.id] then return end
   local name,_,q,_,_,class,_,_,_,icon=C_Item.GetItemInfo(r.id)
   if name then
+    if class then cache.classes[class]=true end
     r.name,r.lower,r.quality,r.class,r.icon,r.loaded=name,name:lower(),q,class,icon,true
   else
     cache.pending[r.id]=r
@@ -76,15 +77,17 @@ local function paint(f)
 end
 local function filter(f,reset)
   if reset then f.page=1 end
+  updateSidebar(f)
   local query=f.search:GetText():lower()
   local k,desc=f.sort,f.desc
   local market=f.mode==1 and cache
   local direct=market and query=="" and not f.class and not f.quality and k=="name" and not desc
+  local cutoff=f.days and GetServerTime()-f.days*86400
   local matches=direct and f.items or {}
   f.net=0
   if not direct then
     for _,r in ipairs(f.items) do
-      if (not f.class or r.class==f.class) and (not f.quality or r.quality==f.quality)
+      if (not f.class or r.class==f.class) and (not f.tier or r.tier==f.tier) and (not cutoff or r.ts>=cutoff) and (not f.quality or r.quality==f.quality)
          and (query=="" or (r.lower or r.name:lower()):find(query,1,true) or tostring(r.id)==query) then
         if market and k~="name" then price(r) end
         matches[#matches+1]=r
@@ -112,7 +115,9 @@ local function filter(f,reset)
   for i,h in ipairs(f.headers) do
     local col=columns[f.mode][i]
     if col then
-      h:SetText(col[1]..(k==col[2] and (desc and " v" or " ^") or ""))
+      h.caption:SetText(col[1])
+      h.arrow:SetShown(k==col[2])
+      h.arrow:SetRotation(desc and 0 or math.pi)
       h:Show()
     else h:Hide() end
   end
@@ -125,17 +130,18 @@ local function index(f)
   if not h then cache=nil return end
   if not cache or cache.house~=house or cache.dirty then
     local previous=cache and cache.house==house and cache.lookup or {}
-    local rows,lookup={},{}
+    local rows,lookup,classes={},{},{}
     for _,source in ipairs({h.items,h.daily}) do
       for id in pairs(source) do
         if type(id)=="number" and not lookup[id] then
           local row=previous[id] or {id=id,name="#"..id}
           rows[#rows+1]=row
           lookup[id]=row
+          if row.class then classes[row.class]=true end
         end
       end
     end
-    cache={house=house,items=rows,lookup=lookup,pending={},cursor=1}
+    cache={house=house,classes=classes,items=rows,lookup=lookup,pending={},cursor=1}
   end
   f.items=cache.items
   if cache.cursor>#f.items then return end
@@ -168,13 +174,17 @@ local function selectMode(f,mode,keep)
     f.sort=({"name","ts","tier"})[mode]
     f.desc=mode==2
     f.class,f.quality=nil,nil
-    f.classBtn:SetText("Category")
+    f.tier,f.days,f.sideOffset=nil,nil,0
     f.qualityBtn:SetText("Quality")
     f.page=1
     f.search:SetText("")
   end
-  for i,b in ipairs(f.tabs) do b:SetEnabled(i~=mode) end
-  f.classBtn:SetShown(mode==1)
+  for i,b in ipairs(f.tabs) do
+    b:SetEnabled(i~=mode)
+    b.fill:SetColorTexture(.28,.19,.08,i==mode and 1 or .14)
+    b.caption:SetTextColor(1,i==mode and 1 or .82,i==mode and 1 or .25)
+  end
+
   f.qualityBtn:SetShown(mode==1)
   if mode==1 then index(f)
   elseif mode==2 then f.items=A:MarketSales()
@@ -207,9 +217,62 @@ local function choose(f,key,title,btn)
     apply(nextValue)
   end
 end
+-- Standard portrait window, auction-style category rail and sortable columns.
+local function tile(f,x,y,w,h,fn)
+  local b=CreateFrame("Button",nil,f,"BackdropTemplate")
+  b:SetSize(w,h)
+  b:SetPoint("TOPLEFT",x,y)
+  b:SetBackdrop({edgeFile="Interface/Tooltips/UI-Tooltip-Border",edgeSize=9})
+  b:SetBackdropBorderColor(.62,.51,.32,1)
+  b.fill=b:CreateTexture(nil,"BACKGROUND")
+  b.fill:SetAllPoints()
+  b.fill:SetColorTexture(.21,.16,.09,1)
+  b.caption=text(b,4,-math.floor((h-12)/2),w-8,"GameFontNormalSmall","CENTER")
+  b:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight")
+  b:SetScript("OnClick",fn)
+  return b
+end
+local function panel(f,x,y,w,h)
+  local box=CreateFrame("Frame",nil,f,"BackdropTemplate")
+  box:SetSize(w,h)
+  box:SetPoint("TOPLEFT",x,y)
+  box:SetBackdrop({bgFile="Interface/Buttons/WHITE8X8",edgeFile="Interface/Tooltips/UI-Tooltip-Border",
+    edgeSize=12,insets={left=3,right=3,top=3,bottom=3}})
+  box:SetBackdropColor(.034,.029,.022,1)
+  box:SetBackdropBorderColor(.59,.52,.4,1)
+  return box
+end
+updateSidebar=function(f)
+  local key=({"class","days","tier"})[f.mode]
+  local entries={{"All"}}
+  if f.mode==1 then
+    local names={}
+    for name in pairs(cache and cache.classes or {}) do names[#names+1]=name end
+    table.sort(names)
+    for _,name in ipairs(names) do entries[#entries+1]={name,name} end
+  elseif f.mode==2 then
+    entries={{"All"},{"Last 24 hours",1},{"Last 7 days",7},{"Last 30 days",30}}
+  else
+    entries={{"All"},{"|cffff8040Orange|r",0},{"|cffffff00Yellow|r",1},{"|cff40ff40Green|r",2}}
+  end
+  f.railTitle:SetText(({"Categories","Sales","Difficulty"})[f.mode])
+  f.sideMax=math.max(0,#entries-#f.side)
+  f.sideOffset=math.min(f.sideOffset,f.sideMax)
+  for i,b in ipairs(f.side) do
+    local entry=entries[i+f.sideOffset]
+    b:SetShown(entry~=nil)
+    if entry then
+      b.caption:SetText(entry[1])
+      b.selected:SetShown(f[key]==entry[2])
+      b:SetScript("OnClick",function() f[key]=entry[2] filter(f,true) end)
+    end
+  end
+end
+
 local function build()
-  local f=CreateFrame("Frame","AHDBMarketFrame",UIParent,"BackdropTemplate")
-  f:SetSize(650,510)
+  local f=CreateFrame("Frame","AHDBMarketFrame",UIParent,"ButtonFrameTemplate")
+  f:SetSize(818,492)
+  if f.Inset then f.Inset:Hide() end
   f:SetPoint("CENTER")
   f:SetFrameStrata("HIGH")
   f:SetMovable(true)
@@ -218,56 +281,81 @@ local function build()
   f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart",f.StartMoving)
   f:SetScript("OnDragStop",f.StopMovingOrSizing)
-  local bg=f:CreateTexture(nil,"BACKGROUND")
-  bg:SetPoint("TOPLEFT",7,-7)
-  bg:SetPoint("BOTTOMRIGHT",-7,7)
-  bg:SetColorTexture(.051,.042,.031,1)
-  f:SetBackdrop({edgeFile="Interface/DialogFrame/UI-DialogBox-Border",edgeSize=24})
+  if f.SetTitle then f:SetTitle("Auction House Database")
+  elseif f.TitleText then f.TitleText:SetText("Auction House Database")
+  else text(f,194,-6,430,"GameFontNormal","CENTER"):SetText("Auction House Database") end
+  local icon="Interface/Icons/INV_Misc_Coin_01"
+  if f.SetPortraitToAsset then f:SetPortraitToAsset(icon)
+  elseif f.portrait then f.portrait:SetTexture(icon) end
   table.insert(UISpecialFrames,"AHDBMarketFrame")
   f:Hide()
   f.generation=0
-  local close=CreateFrame("Button",nil,f,"UIPanelCloseButton")
-  close:SetPoint("TOPRIGHT",-4,-5)
-  text(f,23,-20,270,"GameFontNormalLarge"):SetText("Auction Database")
-  f.summary=text(f,300,-22,300,"GameFontNormal","RIGHT")
+  f.summary=text(f,533,-41,259,"GameFontNormal","RIGHT")
   f.tabs={}
   for i,title in ipairs(modes) do
     local mode=i
-    f.tabs[i]=button(f,21+(i-1)*111,-46,109,title,function() selectMode(f,mode) end)
+    local b=tile(f,18+(i-1)*105,-488,104,29,function() selectMode(f,mode) end)
+    b.caption:SetText(title)
+    f.tabs[i]=b
   end
+  local rail=panel(f,13,-71,172,376)
+  f.railTitle=text(rail,13,-11,145,"GameFontNormal")
+  f.side={}
+  for i=1,16 do
+    local b=CreateFrame("Button",nil,rail)
+    b:SetPoint("TOPLEFT",6,-30-(i-1)*21)
+    b:SetSize(160,21)
+    b.selected=b:CreateTexture(nil,"BACKGROUND")
+    b.selected:SetAllPoints()
+    b.selected:SetColorTexture(.75,.46,.08,.38)
+    b.caption=text(b,9,-4,147,"GameFontHighlightSmall")
+    b:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight")
+    f.side[i]=b
+  end
+  rail:EnableMouseWheel(true)
+  rail:SetScript("OnMouseWheel",function(_,d)
+    f.sideOffset=math.max(0,math.min(f.sideMax,f.sideOffset-d))
+    updateSidebar(f)
+  end)
+  local results=panel(f,187,-71,618,376)
   f.search=CreateFrame("EditBox",nil,f,"InputBoxTemplate")
-  f.search:SetSize(215,22)
-  f.search:SetPoint("TOPLEFT",370,-46)
+  f.search:SetSize(236,22)
+  f.search:SetPoint("TOPLEFT",86,-35)
   f.search:SetAutoFocus(false)
   f.search:SetMaxLetters(100)
   f.search:SetScript("OnEscapePressed",function(b) b:ClearFocus() end)
   f.search:SetScript("OnEnterPressed",function(b) b:ClearFocus() end)
-  local hint=text(f,374,-51,174,"GameFontDisableSmall")
+  local hint=text(f,91,-40,174,"GameFontDisableSmall")
   hint:SetText("Search")
   f.search:SetScript("OnTextChanged",function(b,user)
     hint:SetShown(b:GetText()=="")
     if user then filter(f,true) end
   end)
-  button(f,593,-46,33,"x",function() f.search:SetText("") filter(f,true) end)
-  f.classBtn=button(f,21,-74,155,"Category",function(b) choose(f,"class","Category",b) end)
-  f.qualityBtn=button(f,179,-74,113,"Quality",function(b) choose(f,"quality","Quality",b) end)
+  button(f,327,-35,26,"x",function() f.search:SetText("") filter(f,true) end)
+  f.qualityBtn=button(f,367,-35,136,"Quality",function(b) choose(f,"quality","Quality",b) end)
   f.headers={}
-  local x=22
+  local x=7
   for i,w in ipairs(widths) do
     local col=i
-    f.headers[i]=button(f,x,-102,w,"",function()
+    f.headers[i]=tile(results,x,-6,w,23,function()
       local key=columns[f.mode][col][2]
       if f.sort==key then f.desc=not f.desc else f.desc=key=="ts" or key=="qty" end
       f.sort=key
       filter(f,true)
     end)
+    local arrow=f.headers[i]:CreateTexture(nil,"OVERLAY")
+    arrow:SetTexture("Interface/Buttons/UI-SortArrow")
+    arrow:SetTexCoord(0,1,0,0.5)
+    arrow:SetSize(13,13)
+    arrow:SetPoint("RIGHT",-4,0)
+    f.headers[i].arrow=arrow
     x=x+w
   end
-  f.empty=text(f,25,-213,600,"GameFontNormal","CENTER")
+  f.empty=text(results,9,-177,600,"GameFontNormal","CENTER")
   f.rows={}
   for i=1,count do
-    local b=CreateFrame("Button",nil,f)
-    b:SetPoint("TOPLEFT",22,-127-(i-1)*26)
+    local b=CreateFrame("Button",nil,results)
+    b:SetPoint("TOPLEFT",7,-31-(i-1)*26)
     b:SetSize(604,26)
     local stripe=b:CreateTexture(nil,"BACKGROUND")
     stripe:SetAllPoints()
@@ -275,6 +363,7 @@ local function build()
     b:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight")
     b.icon=b:CreateTexture(nil,"ARTWORK")
     b.icon:SetSize(22,22)
+    b.icon:SetTexCoord(.06,.94,.06,.94)
     b.icon:SetPoint("LEFT",3,0)
     b.name=text(b,31,-6,198)
     b.val={}
@@ -301,12 +390,12 @@ local function build()
     f.rows[i]=b
   end
   local function page(delta) f.page=f.page+delta paint(f) end
-  f.prev=button(f,22,-470,100,"Previous",function() page(-1) end)
-  f.next=button(f,526,-470,100,"Next",function() page(1) end)
-  f.pageText=text(f,240,-475,170,"GameFontNormal","CENTER")
+  f.prev=button(f,195,-454,100,"Previous",function() page(-1) end)
+  f.next=button(f,698,-454,100,"Next",function() page(1) end)
+  f.pageText=text(f,411,-459,170,"GameFontNormal","CENTER")
   f:EnableMouseWheel(true)
   f:SetScript("OnMouseWheel",function(_,d) page(d>0 and -1 or 1) end)
-  f:SetScript("OnHide",function() f.generation=f.generation+1 f.search:ClearFocus() end)
+  f:HookScript("OnHide",function() f.generation=f.generation+1 f.search:ClearFocus() end)
   return f
 end
 function A:ToggleMarket()
