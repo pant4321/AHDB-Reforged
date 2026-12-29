@@ -220,7 +220,17 @@ local function editor()
   e:SetMaxLetters(4000)
   e:SetScript("OnEscapePressed",function() d:Hide() end)
   scroll:SetScrollChild(e)
-  d.edit=e
+  d.scroll,d.multi=scroll,e
+  d.single=CreateFrame("EditBox",nil,d,"InputBoxTemplate")
+  d.single:SetSize(301,24)
+  d.single:SetAutoFocus(false)
+  d.single:SetScript("OnEscapePressed",function() d:Hide() end)
+  d.single:SetScript("OnEnterPressed",function() d.ok:Click() end)
+  local bg=d:CreateTexture(nil,"BACKGROUND",nil,1)
+  bg:SetColorTexture(0,0,0,.55)
+  bg:SetPoint("TOPLEFT",scroll,"TOPLEFT",-5,4)
+  bg:SetPoint("BOTTOMRIGHT",scroll,"BOTTOMRIGHT",4,-4)
+  d.pasteBG=bg
   d.error=uiText(d,20,-218,315,"GameFontRedSmall")
   d.error:SetWordWrap(true)
   d.error:SetHeight(60)
@@ -228,7 +238,7 @@ local function editor()
     local db=book()
     local list=db.lists[d.index]
     local token=d.token
-    local raw=e:GetText():match("^%s*(.-)%s*$")
+    local raw=d.edit:GetText():match("^%s*(.-)%s*$")
     local function finish(amounts,err,unknown)
       if token~=d.token or not d:IsShown() then return end
       d.ok:Enable()
@@ -288,7 +298,7 @@ local function editor()
     d:Hide()
     A:RefreshShopping()
   end)
-  d:SetScript("OnHide",function() d.token=nil e:ClearFocus() end)
+  d:SetScript("OnHide",function() d.token=nil e:ClearFocus() d.single:ClearFocus() end)
   return d
 end
 local function prompt(mode,title,hint,value,id,recipe)
@@ -298,21 +308,43 @@ local function prompt(mode,title,hint,value,id,recipe)
   d.token,d.mode,d.index,d.id,d.recipe={},mode,db.active,id,recipe
   d.title:SetText(title)
   d.target:SetText(list.name)
-  d.target:SetEnabled(#db.lists>1 and (mode=="add" or mode=="import"))
+  local paste,editing,deleting=mode=="import",mode=="edit",mode=="delete"
+  local choose=(mode=="add" or paste) and #db.lists>1
+  local top=choose and 81 or 48
+  local height=deleting and 116 or top+(paste and 246 or 119)
+  local function place(widget,x,y)
+    widget:ClearAllPoints()
+    widget:SetPoint("TOPLEFT",d,x,-y)
+  end
+  d:SetHeight(height)
+  d.target:SetShown(choose)
   d.hint:SetText(hint)
+  place(d.hint,20,top)
+  d.scroll:SetShown(paste)
+  d.pasteBG:SetShown(paste)
+  d.single:SetShown(not paste and not deleting)
+  d.edit=paste and d.multi or d.single
+  if paste then
+    place(d.scroll,23,top+24)
+    d.scroll:SetVerticalScroll(0)
+  else
+    place(d.single,29,top+19)
+    d.single:SetMaxLetters((editing or mode=="add") and 6 or 36)
+  end
   d.error:SetText("")
+  d.error:SetHeight(paste and 59 or 19)
+  place(d.error,20,top+(paste and 134 or 48))
   d.ok:Enable()
-  local editing=mode=="edit"
   d.remove:SetShown(editing)
   d.ok:SetWidth(editing and 102 or 150)
   d.cancel:SetWidth(editing and 102 or 150)
-  d.cancel:ClearAllPoints()
-  d.cancel:SetPoint("TOPLEFT",editing and 235 or 184,-294)
-  d.ok:SetText(mode=="delete" and "Confirm" or "Save")
+  place(d.ok,17,height-41)
+  place(d.remove,126,height-41)
+  place(d.cancel,editing and 235 or 184,height-41)
+  d.ok:SetText(deleting and (#db.lists==1 and "Clear" or "Delete") or "Save")
   d:Show()
-  d.edit:SetShown(mode~="delete")
   d.edit:SetText(value or "")
-  if mode~="delete" then d.edit:SetFocus() d.edit:HighlightText() end
+  if not deleting then d.edit:SetFocus() d.edit:HighlightText() end
 end
 function A:ShoppingPrompt(id,name,recipe)
   if recipe and (recipe.unknown>0 or not next(recipe.needs)) then return self:Print("Recipe materials incomplete.") end
