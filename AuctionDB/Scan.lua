@@ -4,7 +4,8 @@
 local _, ADB = ...
 
 local SCAN_COOLDOWN = 15 * 60
-local BATCH = 2000
+local BATCH = 8000
+local READ_BUDGET_MS = 12
 
 ADB.ahOpen = false
 ADB.scanState = nil -- nil, "waiting" (requested), "reading"
@@ -235,9 +236,14 @@ ADB:On("REPLICATE_ITEM_LIST_UPDATE", function(self)
   self:ReadReplicate()
 end)
 
+local gearCache = {}
 local function isGear(itemID)
+  local cached = gearCache[itemID]
+  if cached ~= nil then return cached end
   local classID = select(6, C_Item.GetItemInfoInstant(itemID))
-  return classID == Enum.ItemClass.Weapon or classID == Enum.ItemClass.Armor
+  local result = classID == Enum.ItemClass.Weapon or classID == Enum.ItemClass.Armor
+  if classID ~= nil then gearCache[itemID] = result end
+  return result
 end
 
 -- Copies what we need of each entry into flat arrays (the replicate data may go away when the AH closes):
@@ -380,6 +386,15 @@ function ADB:ReadReplicate()
   if record then e.allTimeLeft, e.minBid, e.curBid = {}, {}, {} end
   pending = e
   e.readTotal, e.readIndex = n, 0
+  local getInfo = AH.GetReplicateItemInfo
+  local getTimeLeft = AH.GetReplicateItemTimeLeft
+  local getLink = AH.GetReplicateItemLink
+  local getNum = AH.GetNumReplicateItems
+  local prof = debugprofilestop
+  local items, counts, buyouts, bids, topBids, timeLefts, idxs, mines =
+    e.item, e.count, e.buyout, e.bid, e.topBid, e.timeLeft, e.idx, e.mine
+  local gears, links, allTimeLefts, minBids, curBids =
+    e.gear, e.link, e.allTimeLeft, e.minBid, e.curBid
   local withBids = 0
   local i = 0
   local function step()
@@ -391,44 +406,44 @@ function ADB:ReadReplicate()
       self:Fire("SCAN_STATE")
       recover(self)
     end
-    if n == 0 or AH.GetNumReplicateItems() ~= n then return interrupted() end
+    if n == 0 or getNum() ~= n then return interrupted() end
     local last = math.min(i + BATCH, n) - 1
-    local started = debugprofilestop()
+    local started = prof()
     for idx = i, last do
-      if idx > i and idx % 100 == 0 and debugprofilestop() - started >= 4 then
+      if idx > i and idx % 200 == 0 and prof() - started >= READ_BUDGET_MS then
         last = idx - 1
         break
       end
       local _, _, count, _, _, _, _, minBid, minIncrement, buyout, bidAmount, _, _, owner, _, _, itemID =
-        C_AuctionHouse.GetReplicateItemInfo(idx)
+        getInfo(idx)
       if itemID then
         local k = e.n + 1
         e.n = k
-        e.item[k] = itemID
-        e.count[k] = (count and count > 0) and count or 1
-        e.buyout[k] = buyout or 0
+        items[k] = itemID
+        counts[k] = (count and count > 0) and count or 1
+        buyouts[k] = buyout or 0
         local bid = 0
         if bidAmount and bidAmount > 0 then
-          e.topBid[k] = bidAmount
+          topBids[k] = bidAmount
           bid = bidAmount + (minIncrement or 0)
         elseif minBid and minBid > 0 then
           bid = minBid
         end
-        e.bid[k] = bid
+        bids[k] = bid
         if bid > 0 then
           withBids = withBids + 1
-          e.timeLeft[k] = C_AuctionHouse.GetReplicateItemTimeLeft(idx)
+          timeLefts[k] = getTimeLeft(idx)
         end
-        e.idx[k] = idx
+        idxs[k] = idx
         -- the owner is only set on our own auctions (nil for everyone else's)
-        if owner and owner ~= "" then e.mine[k] = true end
+        if owner and owner ~= "" then mines[k] = true end
         local gear = suffixes and isGear(itemID)
-        if gear then e.gear[k] = true end
-        if gear or record then e.link[k] = C_AuctionHouse.GetReplicateItemLink(idx) end
+        if gear then gears[k] = true end
+        if gear or record then links[k] = getLink(idx) end
         if record then
-          e.allTimeLeft[k] = e.timeLeft[k] or C_AuctionHouse.GetReplicateItemTimeLeft(idx)
-          e.minBid[k] = minBid or 0
-          e.curBid[k] = bidAmount or 0
+          allTimeLefts[k] = timeLefts[k] or getTimeLeft(idx)
+          minBids[k] = minBid or 0
+          curBids[k] = bidAmount or 0
         end
       end
     end
