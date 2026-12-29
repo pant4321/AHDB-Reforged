@@ -2,6 +2,8 @@
 -- day (30 / 180 days) as bars, quantity up below them, vendor price as a green line. Hover for the values. Resizable.
 local _, ADB = ...
 
+-- Independent layout and hover state for embedded and floating graphs.
+local function graphInstance(embedded)
 local FW, FH = 600, 372 -- default and smallest window size (resizable from its bottom right corner)
 local H, QH = 170, 30 -- plot and quantity strip heights (the plot grows with the window, its width also depends on
 -- the price labels on its left)
@@ -86,19 +88,25 @@ local function savePlace(f)
   savedState().pos = {p, rp, x, y}
 end
 
-local function build()
-  frame = CreateFrame("Frame", "AuctionDBItemFrame", UIParent, "BackdropTemplate")
+local function build(host)
   local maxW, maxH = UIParent:GetWidth(), UIParent:GetHeight()
-  local size = savedState().size or {FW, FH}
-  frame:SetSize(math.max(FW, math.min(maxW, size[1])), math.max(FH, math.min(maxH, size[2])))
-  H = frame:GetHeight() - NOT_PLOT
-  local pos = savedState().pos
-  if pos then
-    frame:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+  if embedded then
+    frame=CreateFrame("Frame",nil,host,"BackdropTemplate")
+    frame:SetAllPoints(host)
+    H=host:GetHeight()-NOT_PLOT
   else
-    frame:SetPoint("CENTER")
+    frame = CreateFrame("Frame", "AuctionDBItemFrame", UIParent, "BackdropTemplate")
+    local size = savedState().size or {FW, FH}
+    frame:SetSize(math.max(FW, math.min(maxW, size[1])), math.max(FH, math.min(maxH, size[2])))
+    H = frame:GetHeight() - NOT_PLOT
+    local pos = savedState().pos
+    if pos then
+      frame:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+    else
+      frame:SetPoint("CENTER")
+    end
+    frame:SetFrameStrata("DIALOG")
   end
-  frame:SetFrameStrata("DIALOG")
   frame:SetBackdrop({
     bgFile = "Interface\\Buttons\\WHITE8X8",
     edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
@@ -109,33 +117,35 @@ local function build()
   })
   frame:SetBackdropColor(.045,.036,.026,1)
   frame:EnableMouse(true)
-  frame:SetMovable(true)
-  frame:SetResizable(true)
-  frame:SetResizeBounds(FW, FH, maxW, maxH)
-  frame:SetClampedToScreen(true)
-  frame:RegisterForDrag("LeftButton")
-  frame:SetScript("OnDragStart", frame.StartMoving)
-  frame:SetScript("OnDragStop", function(f)
-    f:StopMovingOrSizing()
-    savePlace(f)
-  end)
-  tinsert(UISpecialFrames, "AuctionDBItemFrame") -- Escape closes it
+  if not embedded then
+    frame:SetMovable(true)
+    frame:SetResizable(true)
+    frame:SetResizeBounds(FW, FH, maxW, maxH)
+    frame:SetClampedToScreen(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart", frame.StartMoving)
+    frame:SetScript("OnDragStop", function(f)
+      f:StopMovingOrSizing()
+      savePlace(f)
+    end)
+    tinsert(UISpecialFrames, "AuctionDBItemFrame") -- Escape closes it
 
-  local grip = CreateFrame("Button", nil, frame)
-  grip:SetSize(16, 16)
-  grip:SetPoint("BOTTOMRIGHT", -7, 7)
-  grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
-  grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
-  grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
-  grip:SetScript("OnMouseDown", function() frame:StartSizing("BOTTOMRIGHT") end)
-  grip:SetScript("OnMouseUp", function()
-    frame:StopMovingOrSizing()
-    savePlace(frame)
-    savedState().size = {frame:GetSize()}
-  end)
+    local grip = CreateFrame("Button", nil, frame)
+    grip:SetSize(16, 16)
+    grip:SetPoint("BOTTOMRIGHT", -7, 7)
+    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    grip:SetScript("OnMouseDown", function() frame:StartSizing("BOTTOMRIGHT") end)
+    grip:SetScript("OnMouseUp", function()
+      frame:StopMovingOrSizing()
+      savePlace(frame)
+      savedState().size = {frame:GetSize()}
+    end)
 
-  local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-  close:SetPoint("TOPRIGHT", -6, -6)
+    local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", -6, -6)
+  end
 
   local icon = CreateFrame("Button", nil, frame)
   icon:SetSize(36, 36)
@@ -278,7 +288,7 @@ local function build()
     pending = true
     C_Timer.After(0, function()
       pending = false
-      if frame:IsShown() and frame.itemID then draw() end
+      if frame:IsVisible() and frame.itemID then draw() end
     end)
   end)
 end
@@ -522,15 +532,15 @@ draw = function()
 end
 
 -- Opens (or switches) the window to that item; with its link: that suffix (random suffix gear).
-function ADB:ShowItem(itemID, link)
-  if not frame then build() end
+local function show(self,itemID,link,host)
+  if not frame then build(host) end
   frame.itemID = itemID
   frame.suffix = self:SuffixKey(link)
   frame.link = frame.suffix and link
   frame.range = frame.range or savedState().range or 2
   -- the open AH, else this character's faction's (another one only when neither we nor a trusted character have
   -- prices there)
-  local house = self.house or self:PlayerHouse()
+  local house = not embedded and self.house or self:PlayerHouse()
   if not self:LastPrice(itemID, house) and not self:BestPeer(house) then
     for _, h in ipairs(HOUSES) do
       if self:LastPrice(itemID, h) then
@@ -544,10 +554,10 @@ function ADB:ShowItem(itemID, link)
   self:AskHistory(itemID, {house}, true)
   frame:Show()
   draw()
-  self:LoadItems({[itemID] = true}, function() if frame.itemID == itemID and frame:IsShown() then draw() end end, 5)
+  self:LoadItems({[itemID] = true}, function() if frame.itemID == itemID and frame:IsVisible() then draw() end end, 5)
 end
 
-local function redraw() if frame and frame:IsShown() then draw() end end
+local function redraw() if frame and frame:IsVisible() then draw() end end
 ADB:Listen("SCAN_DATA", redraw)
 ADB:Listen("SCAN_LINKS", redraw)
 ADB:Listen("SCAN_TOTALS", redraw)
@@ -555,16 +565,22 @@ ADB:Listen("PEERS_CHANGED", redraw)
 
 -- History from a trusted character (or our own live search) for the item shown.
 ADB:Listen("HISTORY_MERGED", function(self, id, house, sender, n)
-  if not (frame and frame:IsShown() and frame.itemID == id) then return end
+  if not (frame and frame:IsVisible() and frame.itemID == id) then return end
   if n > 0 and sender ~= self.myName then frame.from[house] = sender end
   draw()
 end)
 
 ADB:Listen("LIVE_RESULT", function(_, id, house)
-  if not (frame and frame:IsShown() and frame.itemID == id) then return end
+  if not (frame and frame:IsVisible() and frame.itemID == id) then return end
   frame.house = house
   draw()
 end)
+
+return show
+end
+
+ADB.ShowItem = graphInstance(false)
+ADB.ShowMarketGraph = graphInstance(true)
 
 -- Alt-click any item: bags, bank, chat links, merchant, character... all go through HandleModifiedItemClick.
 ADB:Listen("LOGIN", function(self)

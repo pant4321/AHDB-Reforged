@@ -281,59 +281,21 @@ closeDetail=function(f)
   if not f.detailID then return end
   f.detailID=nil
   f.detail:Hide()
+  f.detail.back:Hide()
   f.results:Show()
   f.prev:Show()
   f.next:Show()
   f.pageText:Show()
 end
 
-local function buildDetail(f)
-  local d=panel(f,187,-71,618,376)
-  d.back=button(d,509,-15,90,"Back",function() closeDetail(f) end)
-  local icon=CreateFrame("Button",nil,d)
-  icon:SetSize(40,40)
-  icon:SetPoint("TOPLEFT",19,-14)
-  d.icon=icon:CreateTexture(nil,"ARTWORK")
-  d.icon:SetAllPoints()
-  icon:SetScript("OnEnter",function(b)
-    GameTooltip:SetOwner(b,"ANCHOR_RIGHT")
-    GameTooltip:SetItemByID(f.detailID)
-    GameTooltip:Show()
-  end)
-  icon:SetScript("OnLeave",function() GameTooltip:Hide() end)
-  d.title=text(d,70,-16,428,"GameFontNormalLarge")
-  d.age=text(d,70,-39,428,"GameFontHighlightSmall")
-  d.values={}
-  for i,title in ipairs({"Lowest listing","Typical low (30d)","Listed","Vendor"}) do
-    local x=20+(i-1)*148
-    text(d,x,-73,142,"GameFontNormal")
-    d.values[i]=text(d,x,-94,142,"GameFontHighlight")
+local function showDetail(f,r,link)
+  if not f.detail then
+    local d=CreateFrame("Frame",nil,f)
+    d:SetSize(618,376)
+    d:SetPoint("TOPLEFT",187,-71)
+    d.back=button(f,195,-454,100,"Back",function() closeDetail(f) end)
+    f.detail=d
   end
-  d.compare=text(d,20,-121,570,"GameFontHighlightSmall")
-  local line=d:CreateTexture(nil,"ARTWORK")
-  line:SetPoint("TOPLEFT",18,-147)
-  line:SetSize(582,1)
-  line:SetColorTexture(.72,.55,.28,.55)
-  d.heading=text(d,20,-162,290,"GameFontNormal")
-  text(d,343,-162,141,"GameFontNormal","RIGHT"):SetText("Lowest price")
-  d.quantity=text(d,495,-162,100,"GameFontNormal","RIGHT")
-  d.points={}
-  for i=1,6 do
-    local y=-189-(i-1)*30
-    local bar=d:CreateTexture(nil,"ARTWORK")
-    bar:SetPoint("TOPLEFT",164,y)
-    bar:SetTexture("Interface/TargetingFrame/UI-StatusBar")
-    bar:SetVertexColor(.84,.6,.23,1)
-    d.points[i]={bar=bar,stamp=text(d,20,y,140,"GameFontHighlightSmall"),
-      price=text(d,343,y,141,"GameFontHighlightSmall","RIGHT"),
-      qty=text(d,495,y,100,"GameFontHighlightSmall","RIGHT")}
-  end
-  return d
-end
-
-local function showDetail(f,r)
-  f.detail=f.detail or buildDetail(f)
-  local d=f.detail
   f.detailID=r.id
   f.results:Hide()
   f.prev:Hide()
@@ -341,46 +303,9 @@ local function showDetail(f,r)
   f.pageText:Hide()
   f.search:ClearFocus()
   GameTooltip:Hide()
-  local house=A:PlayerHouse()
-  local p=A:LastPrice(r.id,house)
-  local low=p and p[2]>0 and p[2] or nil
-  local typical,_,days=A:Typical(r.id,house)
-  if days<3 or typical==0 then typical=nil end
-  local name,_,quality,_,_,_,_,_,_,texture=C_Item.GetItemInfo(r.id)
-  local q=quality and ITEM_QUALITY_COLORS[quality]
-  d.icon:SetTexture(texture or r.icon or 134400)
-  d.title:SetText(name or r.name)
-  d.title:SetTextColor(q and q.r or 1,q and q.g or .82,q and q.b or .25)
-  d.age:SetText(p and (house.." AH  -  "..A:Age(p[1]).." ago") or "No saved listings")
-  d.values[1]:SetText(money(low))
-  d.values[2]:SetText(money(typical))
-  d.values[3]:SetText(p and p[4] or "-")
-  d.values[4]:SetText(money(A:SellablePrice(r.id)))
-  local note=""
-  if low and typical and typical>0 then
-    local diff=math.floor(math.abs(low-typical)*100/typical+.5)
-    note=diff==0 and "Near the usual low" or
-      ("%d%% %s the usual low"):format(diff,low<typical and "below" or "above")
-  elseif p and not low then note="No buyout recorded"
-  elseif p then note="Too few days for a comparison" end
-  d.compare:SetText(note)
-  local history=A:RecentHistory(r.id,house)
-  local daily=#history<2
-  if daily then history=A:DailyHistory(r.id,house) end
-  d.quantity:SetText(daily and "Avg. listed" or "Listed")
-  d.heading:SetText(#history==0 and "No price history" or (daily and "Daily lows" or "Recent scans"))
-  local peak=1
-  for j=math.max(1,#history-5),#history do peak=math.max(peak,history[j][2]) end
-  for i,row in ipairs(d.points) do
-    local h=history[#history-i+1]
-    local v=h and h[2]>0 and h[2] or nil
-    row.stamp:SetText(h and date(daily and "!%b %d" or "%b %d  %H:%M",h[1]) or "")
-    row.bar:SetShown(v~=nil)
-    if v then row.bar:SetSize(math.max(1,170*v/peak),12) end
-    row.price:SetText(h and money(v) or "")
-    row.qty:SetText(h and h[4] or "")
-  end
-  d:Show()
+  f.detail:Show()
+  f.detail.back:Show()
+  A:ShowMarketGraph(r.id,link,f.detail)
 end
 
 local function build()
@@ -501,7 +426,7 @@ local function build()
       local r=row.item
       if not r or not r.id then return end
       local link=r.link or select(2,C_Item.GetItemInfo(r.id))
-      if IsShiftKeyDown() and link then ChatEdit_InsertLink(link) else showDetail(f,r) end
+      if IsShiftKeyDown() and link then ChatEdit_InsertLink(link) else showDetail(f,r,link) end
     end)
     f.rows[i]=b
   end
@@ -527,7 +452,6 @@ local function refresh()
   if cache then cache.dirty=true end
   if win and win:IsShown() and win.mode==1 then
     selectMode(win,1,true)
-    if win.detailID then showDetail(win,{id=win.detailID,name=win.detail.title:GetText()}) end
   end
 end
 A:Listen("SCAN_DATA",refresh)
