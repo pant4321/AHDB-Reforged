@@ -1,6 +1,9 @@
 package-as: AuctionDB
 
 ignore:
+    - installer
+    - AuctionDB-Forever.exe
+    - .gitignore
     - install.bat
     - installprobe.bat
     - OldChangeLog.txt

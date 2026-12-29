@@ -3,6 +3,16 @@
 ## pant4321 fork
 
 Based on [MooreaTV's AuctionDB](https://github.com/mooreatv/AuctionDB) v2.8.4.
+### Windows installer
+
+Close WoW Forever, then run `AuctionDB-Forever.exe`. If prompted, select the game's `_forever_` directory. The installer replaces only `Interface/AddOns/AuctionDB`. Previous copies are moved into `Interface/AuctionDB Backups`. Saved variables stay in `WTF`. If an addon manager manages AuctionDB, disable automatic updates for that entry.
+
+To restore, close WoW, move the current AuctionDB folder out of AddOns, then copy your backup into AddOns and rename it AuctionDB.
+
+Build locally on Windows with `python installer/build.py` and test with `./installer/test.ps1`. The installer bundles the addon and does not download code.
+
+### Manual installation
+
 Copy the inner `AuctionDB` folder into `Interface/AddOns`. This replaces the original addon and uses its saved data.
 
 - **Market** — Type `/ah` or left-click the minimap button to browse saved faction prices, sales and recipes anywhere.
