@@ -65,10 +65,10 @@ end
 
 -- Once the saved variables are loaded, continue the log of the previous session with what was recorded so far.
 function ADB:LoadLog()
-  local saved = AuctionDBForeverSaved.log or {}
+  local saved = self.sv.log or {}
   for _, line in ipairs(log) do saved[#saved + 1] = line end
   while #saved > MAX_LOG do table.remove(saved, 1) end
-  AuctionDBForeverSaved.log = saved
+  self.sv.log = saved
   ADB.log = saved
   log = saved
 end
@@ -103,7 +103,7 @@ ADB:On("ADDON_LOADED", function(self, name)
   self.lost = AuctionDBForeverSaved == nil and AuctionDBForeverChar.saved
   AuctionDBForeverChar.saved = true
   AuctionDBForeverSaved = AuctionDBForeverSaved or {}
-  local sv = AuctionDBForeverSaved
+  local sv = self:OpenHistory(AuctionDBForeverSaved)
   local s = sv.settings or {}
   sv.settings = s
   for k, v in pairs(self.defaults) do if s[k] == nil then s[k] = v end end

@@ -156,7 +156,7 @@ function ADB:RecordScan(e)
   ah[#ah].itemDBcount = idb._count_
   self:Print("recorded the full scan: %d auctions of %d items, %d KB (keeping the last %d per auction house)", e.n,
              #keys, math.floor(#data / 1024), self.db.keepScans)
-  self:FitSavedData()
+  -- The serialized history budget is checked at logout.
 end
 
 -- Once every auction has its link (Scan.lua): the items' info loaded first (up to 10s), for the item DB.

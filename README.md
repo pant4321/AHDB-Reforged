@@ -22,6 +22,12 @@ Copy the inner `AuctionDB` folder into `Interface/AddOns`. This replaces the ori
 
 The following upstream documentation describes the original addon. For this fork, left-clicking the minimap button opens the market.
 
+### Saved history
+
+Existing saves migrate on logout or UI reload. Blocks preserve the exact recent and daily history strings, including gear variants. The client's compression API is optional for writing. Reading compressed saves requires the decoder. The usual history retention rules still apply.
+
+Use `/ahdb storage` after reloading to inspect the loaded format. Older forks and external tools that expect raw item tables cannot read packed files. Before downgrading, run `/ahdb storage legacy`, exit the game immediately and back up the saved file. Legacy export is refused above the safe constant budget. Use `/ahdb storage packed` to cancel an export before logout.
+
 ## Upstream overview
 
 AHDB scans the whole auction house, keeps a price history per item that you can see as a graph (Alt-click any item),
