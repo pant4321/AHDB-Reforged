@@ -49,6 +49,9 @@ end)
 
 function ADB:CanScan() return self.ahOpen and not self.scanState and self:ScanCooldownLeft() == 0 end
 
+-- Remember only the scan timestamp, never the large replicate arrays.
+local unfinished = {}
+local retryTotals
 function ADB:Scan(force)
   if not self.ahOpen then
     self:Print("open the Auction House first (%s)", self:ScanStatusText())
@@ -69,6 +72,7 @@ function ADB:Scan(force)
   self:ScheduleReady()
   self.scanHouse = self:House(self.house)
   self.scanHouseName = self.house
+  unfinished[self.house] = nil
   self.scanStart = GetTime()
   self.scanState = "waiting"
   self:Print("full scan of the %s AH started...", self.house)
@@ -113,7 +117,14 @@ ADB:On("AUCTION_HOUSE_SHOW", function(self)
   -- on retail the AH UI may not be loaded yet when this event reaches us
   if not AuctionHouseFrame then C_AddOns.LoadAddOn("Blizzard_AuctionHouseUI") end
   self:Fire("AH_SHOW")
-  if self.db.autoScan and not IsShiftKeyDown() and self:CanScan() then self:Scan() end
+  if IsShiftKeyDown() or self.scanState then return end
+  if self.db.autoScan and self:CanScan() then
+    self:Scan()
+  elseif unfinished[self.house] then
+    local ts = unfinished[self.house]
+    unfinished[self.house] = nil
+    retryTotals(self, ts)
+  end
 end)
 
 ADB:On("AUCTION_HOUSE_CLOSED", function(self)
@@ -121,9 +132,9 @@ ADB:On("AUCTION_HOUSE_CLOSED", function(self)
   self.ahOpen = false
   self.house = nil
   if self.scanState == "waiting" then
-    self.scanState = nil
-    self:Print("AH closed before the scan data arrived")
-    self:Fire("SCAN_STATE")
+    -- Keep the original timeout alive. It already handles missing responses
+    -- and permits one retry without sending a duplicate request on reopen.
+    self:Print("Still waiting for the %s AH scan. Reopen the AH to finish.", self.scanHouseName)
   else
     self:StopTotals("AH closed")
   end
@@ -133,6 +144,7 @@ end)
 -- Fires once with the data, then thousands of times as item info loads: only the first one matters.
 ADB:On("REPLICATE_ITEM_LIST_UPDATE", function(self)
   if self.scanState ~= "waiting" then return end
+  if (C_AuctionHouse.GetNumReplicateItems() or 0) == 0 then return end
   self.scanState = "reading"
   self:Fire("SCAN_STATE")
   self:ReadReplicate()
@@ -365,7 +377,11 @@ function ADB:ScanDone(e)
              e.withBids)
   self:Fire("SCAN_STATE")
   self:Fire("SCAN_DATA", e)
-  if self.house == self.scanHouseName then self:BrowseTotals(e) end
+  if self.house == self.scanHouseName then
+    self:BrowseTotals(e)
+  else
+    unfinished[self.scanHouseName] = e.ts
+  end
   if e.link then
     self:CompleteLinks(e, function()
       if e.gear then self:RecordSuffixes(e) end
@@ -425,13 +441,21 @@ local function browseEnd(self, why)
   self:Fire("SCAN_STATE")
 end
 
-function ADB:StopTotals(why) if browse then browseEnd(self, why) end end
+function ADB:StopTotals(why)
+  if not browse then return end
+  if why == "AH closed" then
+    unfinished[browse.house] = browse.e.ts
+    browseEnd(self)
+  else
+    browseEnd(self, why)
+  end
+end
 
 function ADB:BrowseTotals(e)
   if not self.ahOpen then return end
   self.scanState = "totals"
   self:Fire("SCAN_STATE")
-  local job = {e = e, start = GetTime(), tries = 0, pages = 0, nextPage = GetTime()}
+  local job = {e = e, house = self.house, start = GetTime(), tries = 0, pages = 0, nextPage = GetTime()}
   browse = job
   local function watch()
     if browse ~= job then return end
@@ -494,17 +518,20 @@ function ADB:ApplyTotals(e)
 end
 
 -- Rebuild only the relevant rows from saved history, including earlier corrections.
-ADB:AddCommand("totals", function(self)
+retryTotals = function(self, expected)
   if not self.ahOpen then return self:Print("Open the auction house first") end
   if self.scanState then return self:Print("Scan already in progress (%s)", self.scanState) end
   local h = self:SavedHouse(self.house)
   local scan = h and h.scans[#h.scans]
+  if expected and (not scan or scan[1] ~= expected or GetServerTime()-expected >= SCAN_COOLDOWN) then return end
   if not scan or GetServerTime() - scan[1] >= SCAN_COOLDOWN then
     return self:Print("Need a full scan from the last 15 minutes at this AH. Use /ahdb scan when ready.")
   end
+  unfinished[self.house] = nil
   self:Print("Starting totals only for the %s AH scan from %d seconds ago", self.house, GetServerTime()-scan[1])
   self:BrowseTotals({house=h, ts=scan[1], n=scan[2], nItems=scan[3], byItem={}, retryHouse=self.house})
-end, "totals - retry commodity corrections for the latest recent full scan")
+end
+ADB:AddCommand("totals", function(self) retryTotals(self) end, "totals - retry commodity corrections for the latest recent full scan")
 
 function ADB:CorrectScan(e, totals)
   local newer = {}
