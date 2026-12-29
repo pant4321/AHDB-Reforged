@@ -186,9 +186,13 @@ local function saveRecipes()
   db.craftBook=db.craftBook or {}
   for id,info in pairs(known) do
     local d=info.relativeDifficulty
-    if d and d>=0 and d<3 then
+    if d and d>=0 and d<=3 then
       local spec=materials(id)
       if spec then
+        if not spec.output or spec.output==0 then
+          local link=T.GetRecipeItemLink and T.GetRecipeItemLink(id)
+          spec.output=link and tonumber(link:match("item:(%d+)"))
+        end
         spec.name,spec.relativeDifficulty=info.name,d
         db.craftBook[id]=spec
       end
@@ -197,12 +201,18 @@ local function saveRecipes()
 end
 function A:MarketRecipes()
   if open then saveRecipes() end
+  local house=A:PlayerHouse()
+  local cut=A.AuctionCut and A:AuctionCut() or 0.05
   local rows={}
   for id,spec in pairs(AuctionDBForeverChar.craftBook or {}) do
     local c=estimate(id,spec)
     if c then
-      rows[#rows+1]={name=spec.name,id=spec.output,recipe=spec, tier=spec.relativeDifficulty,
-        color=difficulty(spec),price=c.total,missing=c.missing}
+      local output=spec.output or c.output
+      local point=output and output>0 and ((A.LatestPrice and A:LatestPrice(output,house)) or A:LastPrice(output,house))
+      local sell=point and point[2]>0 and point[2] or nil
+      local profit=(sell and c.total) and (math.floor(sell*(1-cut))-c.total) or nil
+      rows[#rows+1]={name=spec.name,id=output,recipe=spec,tier=spec.relativeDifficulty,
+        color=difficulty(spec),price=c.total,missing=c.missing,sell=sell,profit=profit}
     end
   end
   return rows

@@ -29,7 +29,7 @@ local modes={"Market","Sales","Professions","Shopping List"}
 local columns={
   {{"Item","name"},{"Minimum","price"},{"Median","median"},{"Supply","qty"},{"Age","ts"}},
   {{"Item","name"},{"Net","net"},{"Fees","fee"},{"Sold","qty"},{"Seen","ts"}},
-  {{"Recipe","name"},{"Materials","price"},{"Missing","missing"},{"Skill","tier"}}
+  {{"Recipe","name"},{"Materials","price"},{"AH Price","sell"},{"Profit","profit"},{"Skill","tier"}}
 }
 local widths={232,108,108,84,72}
 local count=13
@@ -51,6 +51,13 @@ local function button(parent,x,y,w,title,fn)
 end
 local function money(n)
   return n and (n==0 and "0" or A:Money(n)) or "-"
+end
+local function profitText(n)
+  if not n then return "-" end
+  local txt=A.MoneyText and A:MoneyText(math.abs(n)) or A:Money(math.abs(n))
+  if n>0 then return "|cff40ff40+"..txt.."|r" end
+  if n<0 then return "|cffff4040-"..txt.."|r" end
+  return txt
 end
 local function paint(f)
   local n=#f.matches
@@ -74,9 +81,15 @@ local function paint(f)
       b.name:SetTextColor(q and q.r or 1,q and q.g or .93,q and q.b or .78)
       b.name:SetText(r.name)
       b.val[2]:SetText(money(r.net or r.price))
-      b.val[3]:SetText(money(r.fee or r.median or r.missing))
-      b.val[4]:SetText(r.color or r.qty or "-")
-      b.val[5]:SetText(r.ts and (A:Age(r.ts)..(r.browse and "*" or "")) or "")
+      if f.mode==3 then
+        b.val[3]:SetText(money(r.sell))
+        b.val[4]:SetText(profitText(r.profit))
+        b.val[5]:SetText(r.color or "-")
+      else
+        b.val[3]:SetText(money(r.fee or r.median))
+        b.val[4]:SetText(r.qty or "-")
+        b.val[5]:SetText(r.ts and (A:Age(r.ts)..(r.browse and "*" or "")) or "")
+      end
       b:Show()
     else b:Hide() end
   end
@@ -106,7 +119,18 @@ local function filter(f,reset)
     table.sort(matches,function(a,b)
       local x,y=a[k],b[k]
       if x==y then
-        if k=="tier" and a.price~=b.price then return (a.price or math.huge)<(b.price or math.huge) end
+        if k=="tier" then
+          if (x or 0)>=3 then
+            local ap,bp=a.profit,b.profit
+            if ap~=bp then
+              if ap==nil then return false end
+              if bp==nil then return true end
+              return ap>bp
+            end
+          elseif a.price~=b.price then
+            return (a.price or math.huge)<(b.price or math.huge)
+          end
+        end
         if a.name==b.name then return (a.id or 0)<(b.id or 0) end
         return a.name<b.name
       end
@@ -276,7 +300,7 @@ updateSidebar=function(f)
   elseif f.mode==2 then
     entries={{"All"},{"Last 24 hours",1},{"Last 7 days",7},{"Last 30 days",30}}
   else
-    entries={{"All"},{"|cffff8040Orange|r",0},{"|cffffff00Yellow|r",1},{"|cff40ff40Green|r",2}}
+    entries={{"All"},{"|cffff8040Orange|r",0},{"|cffffff00Yellow|r",1},{"|cff40ff40Green|r",2},{"|cffaaaaaaGray|r",3}}
   end
   f.railTitle:SetText(({"Categories","Sales","Difficulty"})[f.mode])
   f.sideMax=math.max(0,#entries-#f.side)
@@ -396,7 +420,7 @@ local function build()
     local col=i
     f.headers[i]=tile(results,x,-6,w,23,function()
       local key=columns[f.mode][col][2]
-      if f.sort==key then f.desc=not f.desc else f.desc=key=="ts" or key=="qty" end
+      if f.sort==key then f.desc=not f.desc else f.desc=key=="ts" or key=="qty" or key=="profit" end
       f.sort=key
       filter(f,true)
     end)
