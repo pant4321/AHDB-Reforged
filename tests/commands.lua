@@ -46,6 +46,7 @@ assert(not SLASH_AHDBMARKET2 and A.db.logLevel=="developer" and A.db.chatAnswers
 print("command checks passed")
 -- Exercise panel construction and navigation with the WoW frame API stubbed.
 local buttons={}
+local dialog
 local function noop() end
 local methods={SetPoint=noop,SetSize=noop,SetJustifyH=noop,SetWidth=noop,SetEnabled=noop,
   SetChecked=noop,Hide=noop,IsVisible=function() return false end}
@@ -53,9 +54,10 @@ function methods:SetText(v) self.text=v end
 function methods:SetScript(k,f) self[k]=f end
 function methods:SetShown(v) if v and self.OnShow then self:OnShow() end end
 function methods:CreateFontString() return CreateFrame("FontString") end
-function CreateFrame(kind)
+function CreateFrame(kind,name)
   local f=setmetatable({}, {__index=methods})
   if kind=="CheckButton" then f.Text=f:CreateFontString() end
+  if name=="AHDBGuildSetup" then dialog=f end
   if kind=="Button" then table.insert(buttons,f) end
   return f
 end
@@ -63,6 +65,11 @@ local opened
 Settings={RegisterCanvasLayoutCategory=function() return {GetID=function() return 123 end} end,
   RegisterAddOnCategory=noop,OpenToCategory=function(id) opened=id end}
 function A:TrackerMode() return "AH only" end
+function A:GuildStatus() return "Disabled" end
+local delayed,combat
+C_Timer={After=function(_,fn) delayed=fn end}
+function InCombatLockdown() return combat end
+function IsInGuild() return false end
 A:Fire("LOGIN")
 cmd("")
 assert(opened==123)
@@ -72,3 +79,35 @@ for _,b in ipairs(buttons) do
 end
 assert(count==8)
 print("panel checks passed")
+methods.SetFrameStrata=noop
+methods.SetBackdrop=noop
+methods.SetBackdropColor=noop
+methods.EnableMouse=noop
+methods.SetNormalFontObject=noop
+function methods:Show() self.visible=true end
+function methods:Hide() self.visible=false end
+combat=true
+delayed()
+assert(not dialog)
+combat=false
+events:run("PLAYER_REGEN_ENABLED")
+assert(dialog.visible and dialog.note.text:find("join a guild"))
+events:run("PLAYER_REGEN_DISABLED")
+assert(not dialog.visible)
+events:run("PLAYER_REGEN_ENABLED")
+assert(dialog.visible)
+buttons[#buttons]:OnClick()
+assert(AuctionDBForeverChar.guildPrices==false and not dialog.visible)
+events:run("PLAYER_REGEN_ENABLED")
+assert(not dialog.visible)
+AuctionDBForeverChar.guildPrices=nil
+events:run("PLAYER_REGEN_ENABLED")
+buttons[#buttons-1]:OnClick()
+assert(AuctionDBForeverChar.guildPrices==true and not dialog.visible)
+for _,v in ipairs({true,false}) do
+  AuctionDBForeverChar.guildPrices=v
+  delayed=nil
+  A:Fire("LOGIN")
+  assert(not delayed and AuctionDBForeverChar.guildPrices==v)
+end
+print("setup checks passed")

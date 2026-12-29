@@ -135,4 +135,4 @@ end
 
 ADB:AddCommand("price", function(self, rest)
   self:CommandItem(rest, "price", function(id, link) showPrice(self, id, link) end)
-end, "price <name|itemID|link> - price history (chat and graph window; Alt-click any item for the window)")
+end, "price <name|itemID|link> - show price history and graph")

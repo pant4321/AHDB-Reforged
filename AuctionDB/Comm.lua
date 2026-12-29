@@ -198,8 +198,7 @@ ADB:Listen("LOGIN", function(self)
     for k, v in pairs(self.sv.trusted) do names[#names + 1] = v == true and k or v end
     self.sv.trusted = nil
     if #names > 0 then
-      self:Print("trusted characters are now per faction, /ahdb trust them again on characters of the same " ..
-                   "faction: %s", table.concat(names, ", "))
+      self:Print("Trust is now per faction. Use /ahdb trust again for %s", table.concat(names, ", "))
     end
   end
   C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
@@ -332,19 +331,19 @@ ADB:AddCommand("trust", function(self, rest)
       return
     end
     self.trusted[lname] = name
-    self:Print("%s trusted: prices are shared once it trusts you too (/ahdb trust %s there)", name, self.myName)
+    self:Print("Trusted %s. Ask them to run /ahdb trust %s.", name, self.myName)
     -- the answer (or "not online") tells whether the link works
     checking[lname] = true
     C_Timer.After(15, function()
       if not checking[lname] then return end
       checking[lname] = nil
-      self:Print("no answer from %s: it needs /ahdb trust %s on its side too (same faction)", name, self.myName)
+      self:Print("No reply from %s. Check faction, trust and sharing settings.", name)
     end)
     self:Announce(true, name)
     return
   end
   if not next(self.trusted) then
-    self:Print("no trusted %s characters: /ahdb trust <First Last> (or target it) here and the same for this one there",
+    self:Print("No trusted %s characters. Both players must use /ahdb trust <name>.",
                self:PlayerHouse())
     return
   end
@@ -361,8 +360,7 @@ ADB:AddCommand("trust", function(self, rest)
       print(("  %s: not heard from (offline, or doesn't trust you)"):format(n))
     end
   end
-end, "trust [First Last] - share prices with that character of another account, same faction (both ways); " ..
-                 "no name: list")
+end, "trust [name] - trust a name or target, or list trusted characters")
 
 ADB:AddCommand("untrust", function(self, rest)
   local name = self.trusted[rest:lower()]

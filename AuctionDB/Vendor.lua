@@ -39,7 +39,7 @@ ADB:On("UI_ERROR_MESSAGE", function(self, _, msg)
   if msg ~= ERR_VENDOR_DOESNT_BUY or not lastUsed or GetTime() - lastUsedAt > 2 then return end
   if self.sv.unsellable[lastUsed] then return end
   local link = select(2, C_Item.GetItemInfo(lastUsed)) or lastUsed
-  self:Print("%s can't be sold to vendors: AHDB won't show a vendor price for it anymore", link)
+  self:Print("%s can't be sold to vendors. Hiding its vendor price.", link)
   self:SetUnsellable(lastUsed, true)
 end)
 

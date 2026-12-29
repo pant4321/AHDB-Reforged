@@ -182,7 +182,7 @@ local function build(host)
   exact:SetScript("OnEnter", function(b)
     GameTooltip:SetOwner(b, "ANCHOR_TOP")
     GameTooltip:SetText("Random suffix")
-    GameTooltip:AddLine("Checked: prices of this suffix only. Unchecked: all the suffixes of the item together.", 1, 1,
+    GameTooltip:AddLine("Uncheck to include all suffixes.", 1, 1,
                         1, true)
     GameTooltip:Show()
   end)
@@ -221,7 +221,7 @@ local function build(host)
     GameTooltip:SetOwner(b, "ANCHOR_TOP")
     GameTooltip:SetText("Live AH search")
     GameTooltip:AddLine(peer and ("Current prices from %s, at the %s AH now."):format(peer, house) or
-                          "Needs a trusted character of another account at an open AH (/ahdb trust).", 1, 1, 1, true)
+                          "A trusted character must have the AH open.", 1, 1, 1, true)
     GameTooltip:Show()
   end)
   frame.live:SetScript("OnLeave", GameTooltip_Hide)

@@ -2,15 +2,15 @@ local _, A = ...
 local sections = {
   {"General", {"minimapButton","Show minimap button"}, {"shortcut","Enable /ah shortcut (reload required)"},
     {"sellWarning","Warn when selling below vendor price"}},
-  {"Scanning", {"autoScan","Scan on open (hold Shift to skip)"}, {"recovery","Recover interrupted scans automatically"},
+  {"Scanning", {"autoScan","Scan when the AH opens (Shift to skip)"}, {"recovery","Recover interrupted scans automatically"},
     {"conservative","Slow down background requests"}, {"scanSummary","Show scan results in chat"},
     {"scanReadyAlert","Tell me when another full scan is ready"}},
   {"Tooltips", {"tooltip","Show auction prices"}, {"showHistory","Show price history"}, {"showVendor","Show vendor prices"}},
   {"Shopping"},
   {"Professions", {"craftTips","Show crafting cost and minimum price"}, {"craftClick","Right-click to add to shopping list"}},
   {"Data", {"recordScans","Keep raw auction records (uses more space)"}},
-  {"Advanced", {"guildPrices","Share guild tooltip prices (this character)"}, {"chatAnswers","Answer chat price requests"}, {"askPeers","Request prices from trusted characters"},
-    {"answerLive","Run live searches for trusted characters"}},
+  {"Advanced", {"guildPrices","Share AH prices with guildmates"}, {"chatAnswers","Answer chat price requests"}, {"askPeers","Ask trusted characters for prices"},
+    {"answerLive","Let trusted characters request live searches"}},
   {"Diagnostics"}
 }
 
@@ -82,6 +82,12 @@ local function build()
     elseif name=="Shopping" then
       choice=cycle(42,function() return A:TrackerMode() end,{"Off","AH only","Always"},
         function(v) A:SetTrackerMode(v=="Always" and "always" or v=="AH only") end)
+    elseif name=="Advanced" then
+      local elapsed=0
+      page:SetScript("OnUpdate",function(_,dt)
+        elapsed=elapsed+dt
+        if elapsed>=2 then elapsed=0 page.refresh() end
+      end)
     elseif name=="Diagnostics" then
       choice=cycle(210,function() return A.db.logLevel end,{"normal","detailed","developer"},function(v) A:SetOption("logLevel",v) end)
       button(page,0,246,120,"Copy report",function() A:ShowBug() end)
@@ -100,7 +106,9 @@ local function build()
       elseif name=="Shopping" then choice:SetText("Tracker   "..A:TrackerMode())
       elseif name=="Scanning" then choice:SetText("Full scan timeout   "..A.db.scanWait.." min")
       elseif name=="Advanced" then
-        info:SetText("Guild prices share scan times with your guild and exchange hovered item IDs and prices by addon whisper. /ahdb guild shows status.")
+        local status,latest=A:GuildStatus()
+        info:SetText("|cffffd100Guild prices|r   "..status..(latest and "\n"..latest or "")..
+          "\n\nWhen enabled, you share scan times with your guild. Hovering an item can send its ID to one guildmate.")
       elseif name=="Data" then info:SetText(A:StorageSummary())
       elseif name=="General" then info:SetText("/ahreforged opens the database.   /ahdb help lists commands.") end
     end
@@ -114,3 +122,54 @@ end
 
 A:Listen("LOGIN",build)
 A:AddCommand("options",function(self) Settings.OpenToCategory(self.category:GetID()) end,"options - open settings")
+
+-- Only nil means the player has never answered. An explicit false is permanent.
+local prompt, ready
+local function offerGuildPrices()
+  if not ready or AuctionDBForeverChar.guildPrices~=nil or InCombatLockdown() then return end
+  if not prompt then
+    prompt=CreateFrame("Frame","AHDBGuildSetup",UIParent,"BackdropTemplate")
+    prompt:SetSize(370,224)
+    prompt:SetPoint("CENTER",UIParent,"CENTER",0,85)
+    prompt:SetFrameStrata("DIALOG")
+    prompt:EnableMouse(true)
+    prompt:SetBackdrop({
+      bgFile="Interface\\DialogFrame\\UI-DialogBox-Background",
+      edgeFile="Interface\\DialogFrame\\UI-DialogBox-Border",
+      tile=true,tileSize=32,edgeSize=32,insets={left=11,right=11,top=11,bottom=11}
+    })
+    prompt:SetBackdropColor(0.12,0.1,0.08,1)
+    local function line(y,font,text)
+      local t=label(prompt,24,y,font)
+      t:SetWidth(322)
+      t:SetJustifyH("CENTER")
+      t:SetText(text)
+      return t
+    end
+    line(21,"GameFontNormalLarge","AHDB Reforged")
+    line(49,"GameFontNormal","Share AH prices with your guild?")
+    line(74,"GameFontHighlight","See newer prices in tooltips. AHDB shares scan times with your guild and sends item IDs privately when you hover. Guild chat stays quiet.")
+    prompt.note=line(140,"GameFontHighlightSmall","")
+    local function choose(value)
+      if AuctionDBForeverChar.guildPrices==nil then A:SetOption("guildPrices",value) end
+      prompt:Hide()
+    end
+    local enable=button(prompt,30,174,153,"Enable Sharing",function() choose(true) end)
+    enable:SetNormalFontObject(GameFontNormalLarge)
+    button(prompt,191,174,149,"No Thanks",function() choose(false) end)
+  end
+  prompt.note:SetText(IsInGuild() and "Change this anytime in /ahdb > Advanced." or
+    "Sharing starts when you join a guild.\nChange this anytime in /ahdb > Advanced.")
+  prompt:Show()
+end
+
+A:Listen("LOGIN",function()
+  if AuctionDBForeverChar.guildPrices==nil then
+    C_Timer.After(5,function() ready=true offerGuildPrices() end)
+  end
+end)
+A:On("PLAYER_REGEN_DISABLED",function() if prompt then prompt:Hide() end end)
+A:On("PLAYER_REGEN_ENABLED",offerGuildPrices)
+A:Listen("OPTION_CHANGED",function(_,key)
+  if key=="guildPrices" and prompt then prompt:Hide() end
+end)

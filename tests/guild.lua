@@ -78,3 +78,23 @@ b:receive(wire[3])
 b:pump()
 assert(#wire==4)
 print("guild network checks passed")
+assert(a:GuildStatus()=="Disabled")
+local c=client("Claire",99000)
+local joined=false
+c.env.IsInGuild=function() return joined end
+function c:Age(ts) return tostring(now-ts).."s" end
+c:enable(true)
+assert(c:GuildStatus()=="Waiting for guild" and #wire==4)
+joined=true
+c.events.PLAYER_GUILD_UPDATE()
+assert(#wire==5 and c:GuildStatus():find("No guildmates"))
+c:receive(wire[2])
+local status,latest=c:GuildStatus()
+assert(status:find("1 guildmate$") and latest:find("Last scan"))
+joined=false
+c.events.PLAYER_GUILD_UPDATE()
+assert(c:GuildStatus()=="Waiting for guild")
+joined=true
+c.events.PLAYER_GUILD_UPDATE()
+assert(c:GuildStatus():find("No guildmates"))
+print("guild status checks passed")

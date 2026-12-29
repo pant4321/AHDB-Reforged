@@ -142,9 +142,9 @@ ADB:On("PLAYER_LOGIN", function(self)
   self:Debug("realm %s", tostring(self.realm))
   if self.lost then
     self:Print(
-      "|cFFFF4040the saved data didn't load|r (Logs\\FrameXML.log says why): before you log out or /reload, " ..
-        "copy WTF\\Account\\<account>\\SavedVariables\\AuctionDB.lua somewhere safe, the next save replaces " ..
-        "it, then please report it on https://github.com/pant4321/AHDB-Reforged/issues")
+      "|cFFFF4040Saved data failed to load.|r Before logging out or using /reload, back up " ..
+        "WTF\\Account\\<account>\\SavedVariables\\AuctionDB.lua. The next save overwrites it. " ..
+        "Check Logs\\FrameXML.log for details.")
   end
   self:Fire("LOGIN")
 end)

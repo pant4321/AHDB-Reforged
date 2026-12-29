@@ -21,11 +21,13 @@ Before downgrading, use `/ahdb storage legacy` and exit immediately if the expor
 
 ## Guild prices
 
-Each participant needs a build with guild prices. Enable it per character under Advanced or with `/ahdb guild on`. Use `/ahdb guild` for the number of recently heard peers and the newest scan. Disable with `/ahdb guild off`. Discovery can take a few seconds. A disconnected member may appear for up to three minutes.
+AHDB asks once per character whether to share prices. If you opt in without a guild, sharing starts when you join one. Change your choice in **/ahdb > Advanced** or use `/ahdb guild on` and `/ahdb guild off`.
 
-Participants announce their faction market and last full scan time through hidden guild addon messages. Hovering an item in the main tooltip can send its ID to one participating member with a fresher scan. Replies contain the scan time, minimum, median and quantity. Requests are limited to one per second. Only matching markets and scans from the last 24 hours qualify. Neutral prices and suffix-specific gear stay local.
+Hover over an item to check for a newer price. **Guild AH** shows the freshest reply in your tooltip. It stays out of your saved history, crafting costs and shopping lists.
 
-A newer quote appears as **Guild AH**. Guild quotes are unverified, session-only and excluded from saved history, crafting and shopping estimates. Guild sharing grants no trusted access or live searches. You can leave chat answers and trusted peer requests disabled.
+Run `/ahdb guild` to see how many guildmates are sharing and when they last scanned. Both players need guild sharing enabled and the same faction market. Scans expire after 24 hours. A member who logs off can still appear for three minutes.
+
+AHDB sends scan times over the guild addon channel. An item check sends the ID privately to one guildmate, at most once per second. Their addon replies with the scan time, minimum, median and quantity. Guild chat stays quiet. Sharing doesn't grant access to live searches.
 
 ## Troubleshooting
 

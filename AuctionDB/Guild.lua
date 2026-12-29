@@ -130,6 +130,20 @@ A:Listen("LOGIN",function() C_Timer.After(4,upkeep) end)
 A:On("PLAYER_GUILD_UPDATE",sync)
 A:Listen("SCAN_DATA",function() announce(false) end)
 A:Listen("OPTION_CHANGED",function(_,key) if key=="guildPrices" then sync() end end)
+function A:GuildStatus()
+  if not AuctionDBForeverChar.guildPrices then return "Disabled" end
+  if not IsInGuild() then return "Waiting for guild" end
+  if not scope or scope~=current() then return "Looking for guildmates..." end
+  local count,best=0,0
+  for _,p in pairs(peers) do
+    if p.expires>GetTime() then count=count+1 best=math.max(best,p.ts) end
+  end
+  if count==0 then return "On  -  No guildmates found yet" end
+  local status=("Connected  -  %d guildmate%s"):format(count,count==1 and "" or "s")
+  local latest=best>GetServerTime()-MAX_AGE and "Last scan "..self:Age(best).." ago" or "No scans in the last 24 hours"
+  return status,latest
+end
+
 A:AddCommand("guild",function(self,rest)
   if rest~="" then
     local value=self:ParseOnOff(rest,AuctionDBForeverChar.guildPrices)
@@ -137,12 +151,6 @@ A:AddCommand("guild",function(self,rest)
     self:SetOption("guildPrices",value)
   end
   sync()
-  if not AuctionDBForeverChar.guildPrices then return self:Print("Guild prices off") end
-  if not scope then return self:Print("Guild prices on. Waiting for guild information.") end
-  local count,best=0,0
-  for _,p in pairs(peers) do
-    if p.expires>GetTime() then count=count+1 best=math.max(best,p.ts) end
-  end
-  self:Print("Guild prices on. %d peers. Newest shared scan: %s",count,
-    best>GetServerTime()-MAX_AGE and self:Age(best).." ago" or "none in 24h")
-end,"guild [on|off] - guild tooltip prices and network status")
+  local status,latest=self:GuildStatus()
+  self:Print("Guild prices   "..status..(latest and "   "..latest or ""))
+end,"guild [on|off] - share prices or check guild status")

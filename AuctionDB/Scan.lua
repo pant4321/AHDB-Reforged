@@ -156,8 +156,7 @@ function ADB:Scan(force)
   end
   local left = self:ScanCooldownLeft()
   if left > 0 and not force then
-    self:Print("full scan allowed once per 15 min: %d min %02d s left (restarting the game resets it; " ..
-                 "/ahdb scan force to try anyway)", math.floor(left / 60), left % 60)
+    self:Print("Next full scan in %dm %02ds. Use /ahdb scan force to retry now.", math.floor(left / 60), left % 60)
     return
   end
   local last=request(self)
@@ -882,7 +881,7 @@ retryTotals = function(self, expected)
   self:Debug("Starting totals only for the %s AH scan from %d seconds ago", self.house, GetServerTime()-scan[1])
   self:BrowseTotals({house=h, ts=scan[1], n=scan[2], nItems=scan[3], byItem={}, retryHouse=self.house})
 end
-ADB:AddCommand("totals", function(self) retryTotals(self) end, "totals - retry commodity corrections for the latest recent full scan")
+ADB:AddCommand("totals", function(self) retryTotals(self) end, "totals - recheck quantities from your last full scan")
 
 function ADB:CorrectScan(e, totals)
   local newer = {}
@@ -1199,10 +1198,10 @@ ADB:Listen("AH_SHOW", function(self)
           browse.pendingPosts, browse.pendingPosts == 1 and "" or "s"), 1, 1, 1, true)
       else
         GameTooltip:AddLine(browse.sellPaused and "Paused on the Sell tab. Click to resume now." or
-          "Paused until all items you list finish posting. Click to resume now.", 1, 1, 1, true)
+          "Paused while posting. Click to resume.", 1, 1, 1, true)
       end
     else
-      GameTooltip:AddLine("Pause scan until all items you hit Sell on finish posting", 1, 1, 1, true)
+      GameTooltip:AddLine("Pause scanning while you post auctions.", 1, 1, 1, true)
     end
     GameTooltip:Show()
   end)

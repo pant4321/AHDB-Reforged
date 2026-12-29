@@ -282,4 +282,4 @@ ADB:AddCommand("live", function(self, rest)
     return
   end
   self:AskLive(id)
-end, "live <itemID|link> - current AH prices from a trusted character at an open AH (/ahdb trust)")
+end, "live <itemID|link> - ask a trusted character for a live price")
