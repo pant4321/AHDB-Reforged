@@ -23,7 +23,7 @@ Before downgrading, use `/ahdb storage legacy` and exit immediately if the expor
 
 AHDB asks once per character whether to share prices. If you opt in without a guild, sharing starts when you join one. Change your choice in **/ahdb > Advanced** or use `/ahdb guild on` and `/ahdb guild off`.
 
-RC6 can exchange prices with RC5. Use RC6 on both ends to compare transfer diagnostics. AHDB shares item IDs, minimums, medians and quantities from your latest faction scan over the hidden guild addon channel. Everyone in the guild can receive those broadcasts. AHDB never shares hover activity, shopping lists or sales records.
+RC7 can exchange prices with RC5 and RC6. Use RC7 on both ends for faster encoding, removed double pacing, and throttle-state diagnostics. AHDB shares item IDs, minimums, medians and quantities from your latest faction scan over the hidden guild addon channel. Everyone in the guild can receive those broadcasts. AHDB never shares hover activity, shopping lists or sales records.
 
 Check progress with `/ahdb guild`. The first transfer is a compressed snapshot. If both clients have the same starting prices, the next scan can send just the changed fields and removed items. Otherwise AHDB sends a fresh snapshot. It checks the result before replacing your last good prices. Completed snapshots last up to 24 hours. RC4 caches lack a sender and are discarded on upgrade.
 

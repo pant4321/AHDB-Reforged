@@ -43,44 +43,74 @@ local function resultName(r)
   return tostring(r)
 end
 
+local pumping = false
 local function pump()
-  local m = queue[1]
-  while m and m.scope and not ADB:GuildSendAllowed(m.scope,not m[3] and m[1]) do
-    table.remove(queue,1)
-    m=queue[1]
+  if pumping then return end
+  pumping = true
+  while true do
+    local m = queue[1]
+    while m and m.scope and not ADB:GuildSendAllowed(m.scope,not m[3] and m[1]) do
+      table.remove(queue,1)
+      m=queue[1]
+    end
+    if not m then
+      sending = false
+      pumping = false
+      return
+    end
+    if m.scope and ChatThrottleLib and ChatThrottleLib.version>=32 then
+      table.remove(queue,1)
+      local bulk=m[2]:sub(1,1)=="K"
+      local inInst=IsInInstance and IsInInstance()
+      local delay=(bulk and inInst) and 0.5 or 0
+      local submitted=GetTime()
+      local syncDone=false
+      local calling=true
+      ChatThrottleLib:SendAddonMessage("BULK",PREFIX,m[2],m[3],nil,"AHDBGuild",function(_,ok)
+        local wait=GetTime()-submitted
+        if m.done then m.done(ok,wait,delay) end
+        if calling then
+          syncDone=true
+          return
+        end
+        if ok and delay==0 then
+          pump()
+        else
+          C_Timer.After(ok and delay or 1,pump)
+        end
+      end)
+      calling=false
+      if not syncDone then
+        -- Allow multiple queued guild packets in CTL outside instances; keep sending=true until drained.
+        if queue[1] and queue[1].scope and not inInst then
+          -- Continue loop to hand next queued packet straight to CTL's FIFO pipe.
+        else
+          pumping = false
+          return
+        end
+      end
+    else
+      local r
+      if m[3] then
+        r = C_ChatInfo.SendAddonMessage(PREFIX, m[2], m[3])
+      else
+        r = C_ChatInfo.SendAddonMessage(PREFIX, m[2], "WHISPER", m[1])
+      end
+      if r == Enum.SendAddonMessageResult.AddonMessageThrottle then
+        if m.scope then ADB.guildStats.throttles=ADB.guildStats.throttles+1 end
+        pumping = false
+        C_Timer.After(1, pump)
+        return
+      end
+      table.remove(queue, 1)
+      if not m[3] then lastSent[m[1]] = GetTime() end
+      if r ~= Enum.SendAddonMessageResult.Success then ADB:Debug("message to %s not sent: %s", m[1], resultName(r)) end
+      if m.done then m.done(r==Enum.SendAddonMessageResult.Success) end
+      pumping = false
+      C_Timer.After(SPACING, pump)
+      return
+    end
   end
-  if not m then
-    sending = false
-    return
-  end
-  if m.scope and ChatThrottleLib and ChatThrottleLib.version>=32 then
-    table.remove(queue,1)
-    local bulk=m[2]:sub(1,1)=="K"
-    local delay=SPACING
-    if bulk and IsInInstance and IsInInstance() then delay=0.5 end
-    local submitted=GetTime()
-    ChatThrottleLib:SendAddonMessage("BULK",PREFIX,m[2],m[3],nil,"AHDBGuild",function(_,ok)
-      C_Timer.After(ok and delay or 1,pump)
-      if m.done then m.done(ok,GetTime()-submitted,delay) end
-    end)
-    return
-  end
-  local r
-  if m[3] then
-    r = C_ChatInfo.SendAddonMessage(PREFIX, m[2], m[3])
-  else
-    r = C_ChatInfo.SendAddonMessage(PREFIX, m[2], "WHISPER", m[1])
-  end
-  if r == Enum.SendAddonMessageResult.AddonMessageThrottle then
-    if m.scope then ADB.guildStats.throttles=ADB.guildStats.throttles+1 end
-    C_Timer.After(1, pump)
-    return
-  end
-  table.remove(queue, 1)
-  if not m[3] then lastSent[m[1]] = GetTime() end
-  if r ~= Enum.SendAddonMessageResult.Success then ADB:Debug("message to %s not sent: %s", m[1], resultName(r)) end
-  if m.done then m.done(r==Enum.SendAddonMessageResult.Success) end
-  C_Timer.After(SPACING, pump)
 end
 
 -- what: for the debug log
@@ -100,7 +130,7 @@ end
 function ADB:SendGroup(channel, kind, payload, what, scope, done)
   queue[#queue + 1] = {channel, ("%s;0;1/1;%s"):format(kind, payload), channel, scope=scope, done=done}
   self:Debug("to %s: %s", channel, what or kind)
-  if not sending then
+  if not sending or (scope and ChatThrottleLib and ChatThrottleLib.version>=32 and not (IsInInstance and IsInInstance())) then
     sending = true
     pump()
   end

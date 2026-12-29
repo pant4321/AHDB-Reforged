@@ -110,6 +110,10 @@ function A:Diagnostics(compact)
       local function add(fmt,...) lines[#lines+1]=fmt:format(...) end
       add("Guild packets: %d out (%s/s), %d in (%s/s)",g.tx,rate("tx"),g.rx,rate("rx"))
       add("Send queue: %.1fs total, %.2fs peak, %d failed",g.queue,g.peak,g.failed)
+      if g.tx>0 and (g.fps or g.ctlAvail) then
+        add("Throttle state: ~%s FPS, %s B CTL avail, window %d",
+          g.fps and tostring(g.fps) or "?",g.ctlAvail and tostring(g.ctlAvail) or "?",g.window or 1)
+      end
       add("Pacing: %d instance packets, ~%ds receiving paused",g.slow,g.paused)
       add("Recovery: %d repeat requests, %d resends, %d duplicates",g.retries,g.repeated,g.duplicates)
       add("Transfers: %d stopped, %d rejected",g.stopped,g.rejected)

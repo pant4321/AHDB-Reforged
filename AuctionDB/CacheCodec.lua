@@ -27,11 +27,25 @@ local function reader(data)
 end
 
 -- Keep work off the hot path and discard stale jobs between frames.
+local BUDGET_MS = 5
+local sliceDeadline
+function A:CachePause(i)
+  local prof = debugprofilestop
+  if prof and sliceDeadline then
+    if i % 64 == 0 and prof() >= sliceDeadline then coroutine.yield() end
+  elseif i % 500 == 0 then
+    coroutine.yield()
+  end
+end
+local function pause(i) A:CachePause(i) end
 function A:CacheJob(valid,work,done)
   local thread=coroutine.create(work)
   local function step()
     if not valid() then return end
+    local prof = debugprofilestop
+    sliceDeadline = prof and (prof() + BUDGET_MS) or nil
     local ok,result=coroutine.resume(thread)
+    sliceDeadline = nil
     if not ok then
       self:Debug("guild codec: %s",tostring(result))
       done(nil)
@@ -39,9 +53,6 @@ function A:CacheJob(valid,work,done)
     else C_Timer.After(0,step) end
   end
   step()
-end
-local function pause(i)
-  if i%500==0 then coroutine.yield() end
 end
 local function encode(rows,base)
   local ids,cols={},{ {},{},{},{} }
@@ -127,12 +138,15 @@ end
 
 -- Independent length-bounded blocks. Validate before allocating a market.
 local function pack(raw)
-  local out={}
+  local out,n={},0
   for i=1,#raw,BLOCK do
     local part=raw:sub(i,i+BLOCK-1)
     local z=C.CompressString(part)
     out[#out+1]=#z<#part and "Z"..C.EncodeBase64(z) or "R"..C.EncodeBase64(part)
-    if i%(BLOCK*4)==1 then coroutine.yield() end
+    n=n+1
+    if debugprofilestop and sliceDeadline then
+      if debugprofilestop()>=sliceDeadline then coroutine.yield() end
+    elseif n%4==0 then coroutine.yield() end
   end
   return concat(out,".")
 end
@@ -147,7 +161,9 @@ local function unpackData(data)
     size=size+#bytes
     assert(size<=MAX_RAW)
     parts[#parts+1]=bytes
-    if #parts%4==0 then coroutine.yield() end
+    if debugprofilestop and sliceDeadline then
+      if debugprofilestop()>=sliceDeadline then coroutine.yield() end
+    elseif #parts%4==0 then coroutine.yield() end
   end
   return concat(parts)
 end
@@ -155,7 +171,11 @@ local function fingerprint(raw)
   local sum=0
   for i=1,#raw do
     sum=(sum*31+raw:byte(i))%2147483647
-    if i%16000==0 then coroutine.yield() end
+    if i%4096==0 then
+      if debugprofilestop and sliceDeadline then
+        if debugprofilestop()>=sliceDeadline then coroutine.yield() end
+      elseif i%16000==0 then coroutine.yield() end
+    end
   end
   return sum+1
 end

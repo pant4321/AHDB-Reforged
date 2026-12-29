@@ -129,7 +129,7 @@ build=function(corrected)
         if p and p[1]==ts and p[2]>0 and p[3]>=p[2] and p[4]>0 then rows[id]=p end
       end
       i=i+1
-      if i%250==0 then coroutine.yield() end
+      if A.CachePause then A:CachePause(i) elseif i%250==0 then coroutine.yield() end
     end
     return A:EncodeMarket(rows,base)
   end,function(s)
@@ -162,34 +162,54 @@ local function sync()
 end
 
 -- Pull consecutive windows. Everyone listening can use the same broadcast.
--- Only one bulk packet is queued at a time alongside ordinary addon traffic.
+-- Keep a small bounded window in ChatThrottleLib outside instances so frame ticks don't stall throughput.
+local CTL_WINDOW = 3
 local function publish(first,last,base,data)
   local s=offer
-  local job={pos=first,last=last,n=length(data)}
+  local job={pos=first,last=last,n=length(data),inflight=0}
   sending=job
+  local function finish()
+    if sending==job and job.pos>job.last and job.inflight==0 then sending=nil end
+  end
   local function pump()
-    if sending~=job or s~=offer or not fresh(s.ts) or job.pos>job.last then
-      if sending==job then sending=nil end
+    if sending~=job then return end
+    if s~=offer or not fresh(s.ts) or paused() then
+      sending=nil
       return
     end
-    if paused() then sending=nil return end
-    local i=job.pos
-    job.pos=i+1
-    s.sent=s.sent or {}
-    local key=base..":"..i
-    local part=data:sub((i-1)*WIDTH+1,i*WIDTH)
-    send("K",("%d,%d,%d,%d,%s"):format(s.ts,s.hash,base,i,part),function(ok,wait,delay)
-      stats.queue=stats.queue+(wait or 0)
-      stats.peak=math.max(stats.peak,wait or 0)
-      if delay==0.5 then stats.slow=stats.slow+1 end
-      if ok then
-        tick("tx")
-        stats.sent=stats.sent+#part
-        if s.sent[key] then stats.repeated=stats.repeated+1 end
-        s.sent[key]=true
-      else stats.failed=stats.failed+1 end
-      pump()
-    end)
+    local useCTL=ChatThrottleLib and ChatThrottleLib.version>=32
+    local inInst=IsInInstance and IsInInstance()
+    local limit=(useCTL and not inInst) and CTL_WINDOW or 1
+    stats.window=limit
+    if GetFramerate then stats.fps=math.floor(GetFramerate()+0.5) end
+    if useCTL and ChatThrottleLib.avail then stats.ctlAvail=math.floor(ChatThrottleLib.avail) end
+    while sending==job and job.pos<=job.last and job.inflight<limit do
+      if s~=offer or not fresh(s.ts) or paused() then
+        sending=nil
+        return
+      end
+      local i=job.pos
+      job.pos=i+1
+      job.inflight=job.inflight+1
+      s.sent=s.sent or {}
+      local key=base..":"..i
+      local part=data:sub((i-1)*WIDTH+1,i*WIDTH)
+      send("K",("%d,%d,%d,%d,%s"):format(s.ts,s.hash,base,i,part),function(ok,wait,delay)
+        job.inflight=math.max(0,job.inflight-1)
+        stats.queue=stats.queue+(wait or 0)
+        stats.peak=math.max(stats.peak,wait or 0)
+        if delay==0.5 then stats.slow=stats.slow+1 end
+        if ok then
+          tick("tx")
+          stats.sent=stats.sent+#part
+          if s.sent[key] then stats.repeated=stats.repeated+1 end
+          s.sent[key]=true
+        else stats.failed=stats.failed+1 end
+        finish()
+        pump()
+      end)
+    end
+    finish()
   end
   pump()
 end
