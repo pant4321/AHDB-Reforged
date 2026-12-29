@@ -515,6 +515,7 @@ end
 local browse, ourBrowse, foreignList
 -- Wait only for outstanding work. The deadline recovers from a dropped response.
 local pendingUntil, queued = 0, 0
+local RESUME_DELAY = 3
 local function answered() pendingUntil = 0 end
 local function ready() queued = 0 end
 -- Space sends, not replies. A slow response already paid the interval.
@@ -532,6 +533,10 @@ end
 local function yieldAH(replaced)
   if ourBrowse then return end
   pendingUntil = GetTime() + 8
+  if browse and browse.userPaused and browse.resumeAt then
+    -- Keep paused while the user keeps posting/searching items in a row.
+    browse.resumeAt = GetTime() + RESUME_DELAY
+  end
   if replaced then
     foreignList = true
     if browse then
@@ -540,7 +545,35 @@ local function yieldAH(replaced)
   end
 end
 
+local function saleCompleted()
+  answered()
+  if browse and browse.userPaused then
+    browse.resumeAt = GetTime() + RESUME_DELAY
+  end
+end
+
+function ADB:PauseTotals()
+  if not browse or browse.userPaused then return end
+  browse.userPaused = true
+  browse.pausedAt = GetTime()
+  browse.resumeAt = nil
+  self:Fire("SCAN_STATE")
+end
+
+function ADB:ResumeTotals()
+  if not browse or not browse.userPaused then return end
+  if browse.pausedAt then
+    browse.pausedTotal = (browse.pausedTotal or 0) + math.max(0, GetTime() - browse.pausedAt)
+  end
+  browse.userPaused = false
+  browse.pausedAt = nil
+  browse.resumeAt = nil
+  browse.nextPage = math.max(browse.nextPage, GetTime())
+  self:Fire("SCAN_STATE")
+end
+
 local function busy()
+  if browse and browse.userPaused then return "Paused" end
   if ADB.ahBusy then return "AH busy" end
   if GetTime() < queued then return "Throttled" end
   if GetTime() < pendingUntil then return "AH request" end
@@ -581,12 +614,20 @@ function ADB:BrowseTotals(e)
   end
   self.scanState = "totals"
   self:Fire("SCAN_STATE")
-  local job = {e = e, house = self.house, start = GetTime(), tries = 0, pages = 0, nextPage = GetTime()}
+  local job = {e = e, house = self.house, start = GetTime(), pausedTotal = 0, tries = 0, pages = 0, nextPage = GetTime()}
   browse = job
   local function watch()
     if browse ~= job then return end
     local now = GetTime()
-    if now - job.start >= 900 then return browseEnd(self, "scan expired") end
+    if job.userPaused and job.resumeAt and now >= job.resumeAt then
+      self:ResumeTotals()
+    end
+    local pausedNow = job.userPaused and job.pausedAt and math.max(0, now - job.pausedAt) or 0
+    if now - job.start - (job.pausedTotal or 0) - pausedNow >= 900 then return browseEnd(self, "scan expired") end
+    if job.userPaused then
+      if browse == job then C_Timer.After(0.1, watch) end
+      return
+    end
     local due = now >= job.nextPage and (not job.sent or now - job.sent >= 8 * job.tries)
     local reason = due and busy()
     if due and not reason then
@@ -763,11 +804,14 @@ for _, fn in ipairs({"SendSearchQuery", "SendSellSearchQuery", "RequestMoreItemS
   if AH[fn] then hooksecurefunc(AH, fn, function() yieldAH(false) end) end
 end
 for _, event in ipairs({"ITEM_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_UPDATED",
-  "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_CANCELED", "OWNED_AUCTIONS_UPDATED",
+  "AUCTION_CANCELED", "OWNED_AUCTIONS_UPDATED",
   "BIDS_UPDATED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PURCHASE_SUCCEEDED"}) do
   if C_EventUtils and C_EventUtils.IsEventValid and C_EventUtils.IsEventValid(event) then
     ADB:On(event, answered)
   end
+end
+if C_EventUtils and C_EventUtils.IsEventValid and C_EventUtils.IsEventValid("AUCTION_HOUSE_AUCTION_CREATED") then
+  ADB:On("AUCTION_HOUSE_AUCTION_CREATED", saleCompleted)
 end
 ADB:Listen("AH_CLOSED", function() foreignList, pendingUntil, queued = false, 0, 0 end)
 
@@ -932,6 +976,29 @@ ADB:Listen("AH_SHOW", function(self)
   end)
   bar:SetScript("OnLeave", function() if GameTooltip:IsOwned(bar) then GameTooltip:Hide() end end)
   bar:Hide()
+  local pauseBtn = CreateFrame("Button", nil, AuctionHouseFrame, "UIPanelButtonTemplate")
+  pauseBtn:SetFrameLevel(b:GetFrameLevel() + 1)
+  pauseBtn:SetSize(64, 22)
+  pauseBtn:SetPoint("RIGHT", bar, "LEFT", -4, 0)
+  pauseBtn:SetScript("OnClick", function()
+    if browse and browse.userPaused then
+      self:ResumeTotals()
+    else
+      self:PauseTotals()
+    end
+  end)
+  pauseBtn:SetScript("OnEnter", function()
+    GameTooltip:SetOwner(pauseBtn, "ANCHOR_LEFT")
+    GameTooltip:SetText("AuctionDB")
+    if browse and browse.userPaused then
+      GameTooltip:AddLine("Resume scanning (also resumes automatically after posting)", 1, 1, 1, true)
+    else
+      GameTooltip:AddLine("Pause scan to post or buy items without throttling", 1, 1, 1, true)
+    end
+    GameTooltip:Show()
+  end)
+  pauseBtn:SetScript("OnLeave", function() if GameTooltip:IsOwned(pauseBtn) then GameTooltip:Hide() end end)
+  pauseBtn:Hide()
   local glow = bar:CreateTexture(nil, "ARTWORK")
   glow:SetTexture("Interface\\TargetingFrame\\UI-StatusBar")
   glow:SetSize(42, 10)
@@ -955,11 +1022,18 @@ ADB:Listen("AH_SHOW", function(self)
     moving = browse ~= nil and not reason
     if moving then glow:Show() else glow:Hide() end
     b:SetEnabled(enabled)
+    if browse then
+      pauseBtn:SetText(browse.userPaused and "Resume" or "Pause")
+      pauseBtn:Show()
+    else
+      if GameTooltip:IsOwned(pauseBtn) then GameTooltip:Hide() end
+      pauseBtn:Hide()
+    end
     if status then
       b:SetAlpha(0)
       bar:SetValue(fraction or 0)
       if browse then
-        label:SetText(reason and "Paused" or "Updating prices...")
+        label:SetText(browse.userPaused and "Paused" or (reason and "Paused" or "Updating prices..."))
       elseif self.scanState == "saving_browse" or self.scanState == "saving_totals" then
         label:SetText("Saving prices...")
       elseif fraction then
@@ -994,6 +1068,12 @@ ADB:AddCommand("scan", function(self, rest) self:Scan(rest == "force") end,
 ADB:AddCommand("deep", function(self) self:Scan(false) end, "deep - alias for scan")
 ADB:AddCommand("stoptotals", function(self) self:StopTotals("stopped manually") end,
   "stoptotals - end the current correction pass")
+ADB:AddCommand("pause", function(self)
+  if browse then self:PauseTotals() else self:Print("No active browse scan to pause") end
+end, "pause - pause the current scan while selling or buying")
+ADB:AddCommand("resume", function(self)
+  if browse then self:ResumeTotals() else self:Print("No paused scan to resume") end
+end, "resume - resume a paused scan")
 
 ADB:AddCommand("browse",function(self)
   if not self.ahOpen then return self:Print("Open the AH first") end
