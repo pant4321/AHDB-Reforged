@@ -252,9 +252,9 @@ function ADB:LoadItems(ids, done, timeout)
       done(left)
       return
     end
-    C_Timer.After(0.5, check)
+    C_Timer.After(0.2, check)
   end
-  C_Timer.After(0.5, check)
+  C_Timer.After(0.2, check)
 end
 
 -- Slash commands: /ahdb <command> <rest of line>

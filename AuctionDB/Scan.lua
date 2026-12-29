@@ -512,16 +512,50 @@ end
 -- and min price. Items with more listed there than in the scan get that quantity (and that min when lower) in the
 -- scan's point; the median stays the one of the auctions the scan has.
 -- Only one page in flight. Manual browse requests replace the shared cursor.
-local browse, ourBrowse, foreignList
+local browse, ourBrowse, foreignList, pokeBrowse
 -- Wait only for outstanding work. The deadline recovers from a dropped response.
-local pendingUntil, queued = 0, 0
+local pendingUntil, queued, queuedAt = 0, 0, nil
 local RESUME_DELAY = 3
 local POST_TIMEOUT = 10
-local function answered() pendingUntil = 0 end
-local function ready() queued = 0 end
--- Space sends, not replies. A slow response already paid the interval.
-local PAGE_INTERVAL = 0.75
-local function throttled() queued = GetTime() + 8 end
+-- Adaptive send pacing: start brisk and only slow down when WoW actually throttles us.
+local MIN_INTERVAL, MAX_INTERVAL = 0.25, 2.0
+local function answered() pendingUntil = 0; if pokeBrowse then pokeBrowse(0) end end
+local function ready() queued, queuedAt = 0, nil; if pokeBrowse then pokeBrowse(0) end end
+local function throttled()
+  local now = GetTime()
+  queuedAt = queuedAt or now
+  queued = now + 8
+  if browse then
+    browse.throttleWaits = (browse.throttleWaits or 0) + 1
+    browse.clean = 0
+    browse.interval = math.min(MAX_INTERVAL, (browse.interval or MIN_INTERVAL) * 1.5)
+  end
+end
+
+-- Full-scan Totals only corrects commodities; skipping Weapon/Armor avoids tens of thousands of suffix-gear rows.
+local function totalsClassFilters()
+  local skipWeapon = Enum and Enum.ItemClass and Enum.ItemClass.Weapon
+  local skipArmor = Enum and Enum.ItemClass and Enum.ItemClass.Armor
+  local seen, filters = {}, {}
+  local function add(classID)
+    if type(classID) ~= "number" or classID == skipWeapon or classID == skipArmor or seen[classID] then return end
+    seen[classID] = true
+    filters[#filters + 1] = { classID = classID }
+  end
+  if _G.AuctionCategories then
+    for _, cat in ipairs(_G.AuctionCategories) do
+      for _, f in ipairs(cat.filters or {}) do add(f.classID) end
+    end
+  end
+  if #filters == 0 and Enum and Enum.ItemClass then
+    for _, key in ipairs({"Consumable", "Container", "Reagent", "Projectile", "Tradegoods", "Quiver",
+      "Recipe", "Gem", "Miscellaneous", "Glyph", "ItemEnhancement", "Questitem", "Key"}) do
+      add(Enum.ItemClass[key])
+    end
+  end
+  table.sort(filters, function(a, b) return a.classID < b.classID end)
+  return filters
+end
 if C_EventUtils and C_EventUtils.IsEventValid then
   for event, fn in pairs({
     AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED = throttled,
@@ -629,8 +663,16 @@ end
 local function busy()
   if isPaused(browse) then return "Paused" end
   if ADB.ahBusy then return "AH busy" end
-  if GetTime() < queued then return "Throttled" end
-  if GetTime() < pendingUntil then return "AH request" end
+  local now = GetTime()
+  if now < queued then
+    -- Don't stay locked for the full 8s if a SYSTEM_READY event was missed.
+    local stuck = queuedAt and (now - queuedAt) >= 2
+    if not (stuck and AH.IsThrottledMessageSystemReady and AH.IsThrottledMessageSystemReady()) then
+      return "Throttled"
+    end
+    queued, queuedAt = 0, nil
+  end
+  if now < pendingUntil then return "AH request" end
   local frame = AuctionHouseFrame and AuctionHouseFrame.BrowseResultsFrame
   if foreignList and frame and frame:IsVisible() then return "Viewing results" end
   if AH.IsThrottledMessageSystemReady and not AH.IsThrottledMessageSystemReady() then return "Throttled" end
@@ -640,6 +682,7 @@ end
 local function browseEnd(self, why)
   local job = browse
   browse = nil
+  pokeBrowse = nil
   self.scanState = nil
   if why and job and job.e.fallback and job.e.request and self.sv.scanRequest == job.e.request then
     job.e.request.phase = "stopped"
@@ -668,13 +711,25 @@ function ADB:BrowseTotals(e)
   end
   self.scanState = "totals"
   self:Fire("SCAN_STATE")
-  local job = {e = e, house = self.house, start = GetTime(), pausedTotal = 0, tries = 0, pages = 0, nextPage = GetTime()}
+  local job = {
+    e = e, house = self.house, start = GetTime(), pausedTotal = 0, tries = 0, pages = 0,
+    nextPage = GetTime(), interval = MIN_INTERVAL, clean = 0, throttleWaits = 0, replyTime = 0, gen = 0,
+  }
   if sellVisible() then
     job.sellPaused = true
     job.pausedAt = GetTime()
   end
   browse = job
-  local function watch()
+  local watch
+  pokeBrowse = function(delay)
+    if browse ~= job then return end
+    job.gen = job.gen + 1
+    local gen = job.gen
+    C_Timer.After(delay or 0.1, function()
+      if browse == job and job.gen == gen then watch() end
+    end)
+  end
+  watch = function()
     if browse ~= job then return end
     local now = GetTime()
     if job.userPaused and (job.pendingPosts or 0) > 0 and job.lastPostAt and now - job.lastPostAt >= POST_TIMEOUT then
@@ -697,7 +752,7 @@ function ADB:BrowseTotals(e)
     local pausedNow = paused and job.pausedAt and math.max(0, now - job.pausedAt) or 0
     if now - job.start - (job.pausedTotal or 0) - pausedNow >= 900 then return browseEnd(self, "scan expired") end
     if paused then
-      if browse == job then C_Timer.After(0.1, watch) end
+      pokeBrowse(0.1)
       return
     end
     local due = now >= job.nextPage and (not job.sent or now - job.sent >= 8 * job.tries)
@@ -705,21 +760,29 @@ function ADB:BrowseTotals(e)
     if due and not reason then
       if job.tries >= 3 then return browseEnd(self, "no answer from the AH") end
       job.sent, job.tries = now, job.tries + 1
-      job.nextPage = now + PAGE_INTERVAL
+      job.nextPage = now + job.interval
       ourBrowse = true
       local ok
       if job.more then
         ok = pcall(AH.RequestMoreBrowseResults)
       else
         foreignList = false
-        ok = pcall(AH.SendBrowseQuery, {searchString = "", sorts = {}, filters = {}, itemClassFilters = {}})
+        local classFilters = (not e.fallback and not job.unfilteredFallback) and totalsClassFilters() or {}
+        job.filtered = #classFilters > 0
+        ok = pcall(AH.SendBrowseQuery, {searchString = "", sorts = {}, filters = {}, itemClassFilters = classFilters})
+        if not ok and job.filtered then
+          self:Debug("totals: filtered browse query rejected, falling back to full browse")
+          job.filtered = false
+          job.unfilteredFallback = true
+          ok = pcall(AH.SendBrowseQuery, {searchString = "", sorts = {}, filters = {}, itemClassFilters = {}})
+        end
       end
       ourBrowse = false
       if not ok and browse == job then return browseEnd(self, "query unavailable") end
     end
-    if browse == job then C_Timer.After(0.1, watch) end
+    if browse == job then pokeBrowse(0.1) end
   end
-  C_Timer.After(0, watch)
+  pokeBrowse(0)
 end
 
 -- itemID -> {qty, min, commodity}: minPrice is a unit price only for commodities (else a whole auction's). The AH key
@@ -847,18 +910,41 @@ end
 local function browseResults(self)
   if foreignList then answered() end
   if not browse or not browse.sent or foreignList then return end
+  local now = GetTime()
+  browse.replyTime = (browse.replyTime or 0) + math.max(0, now - browse.sent)
   browse.pages = browse.pages + 1
   browse.sent, browse.tries = nil, 0
+  browse.clean = (browse.clean or 0) + 1
+  if browse.clean >= 5 then
+    browse.clean = 0
+    browse.interval = math.max(MIN_INTERVAL, (browse.interval or MIN_INTERVAL) * 0.85)
+  end
   if not AH.HasFullBrowseResults() then
     browse.more = true
-    -- Leave a short opportunity for a manual query after each reply.
-    browse.nextPage = math.max(browse.nextPage, GetTime() + 0.1)
+    -- Leave a brief window for manual AH actions and wake immediately when ready.
+    browse.nextPage = math.max(browse.nextPage, now + 0.05)
+    if pokeBrowse then pokeBrowse(math.max(0, browse.nextPage - now)) end
+    return
+  end
+  local results = C_AuctionHouse.GetBrowseResults()
+  if browse.filtered and browse.pages == 1 and #results == 0 then
+    -- Server returned nothing for the class-filtered query; retry once unfiltered.
+    self:Debug("totals: filtered browse returned 0 results, retrying unfiltered")
+    browse.filtered = false
+    browse.unfilteredFallback = true
+    browse.more, browse.pages = false, 0
+    browse.nextPage = now
+    if pokeBrowse then pokeBrowse(0) end
     return
   end
   local e = browse.e
-  if e.fallback then e.ts=GetServerTime() end
-  self:Debug("browse: %d results in %.1fs", #C_AuctionHouse.GetBrowseResults(), GetTime() - browse.start)
+  if e.fallback then e.ts = GetServerTime() end
+  local elapsed = now - browse.start - (browse.pausedTotal or 0)
+  self:Debug("browse: %d results in %.1fs (%d pages, %.2fs avg reply, %d throttles, %.2fs interval, %s)",
+    #results, elapsed, browse.pages, (browse.replyTime or 0) / math.max(1, browse.pages),
+    browse.throttleWaits or 0, browse.interval or MIN_INTERVAL, browse.filtered and "non-gear" or "all")
   browse = nil
+  pokeBrowse = nil
   self.scanState = nil
   self:ApplyTotals(e)
 end
@@ -893,7 +979,7 @@ end
 if C_EventUtils and C_EventUtils.IsEventValid and C_EventUtils.IsEventValid("AUCTION_HOUSE_AUCTION_CREATED") then
   ADB:On("AUCTION_HOUSE_AUCTION_CREATED", saleCompleted)
 end
-ADB:Listen("AH_CLOSED", function() foreignList, pendingUntil, queued = false, 0, 0 end)
+ADB:Listen("AH_CLOSED", function() foreignList, pendingUntil, queued, queuedAt = false, 0, 0, nil end)
 
 -- Some auctions have no link yet when the scan is read (their item info is still loading, ~20% of them, all there 3s
 -- later): fetch them again for up to 10s (while the AH is open), then use the item's base link for any still missing
