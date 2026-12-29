@@ -52,8 +52,9 @@ local function onItemTooltip(tt, data)
   local suffix = self:SuffixKey(data.guid and C_Item.GetItemLinkByGUID(data.guid) or data.hyperlink)
   for _, house in ipairs(houses) do
     local label = house == own and "AH" or "Neutral AH"
-    local quote = house==own and not suffix and tt==GameTooltip and self.GuildQuote and self:GuildQuote(itemID)
-    if quote then
+    local quote,_,guild = self:LatestPrice(itemID,house)
+    if suffix then guild=false end
+    if guild then
       priceLines(self, tt, itemID, house, "Guild AH", vp, quote)
     elseif suffix and self:LastPrice(suffix, house) then
       priceLines(self, tt, suffix, house, label, vp)
@@ -66,7 +67,7 @@ local function onItemTooltip(tt, data)
     end
     local bp = self.BrowsePrice and self:BrowsePrice(itemID, house)
     local full = self:LastPrice(itemID, house)
-    if not quote and bp and (not full or bp[1] > full[1]) then
+    if not guild and bp and (not full or bp[1] > full[1]) then
       local below = vp and bp[2] > 0 and bp[2] < vp
       tt:AddDoubleLine(
         ("%s browse min%s (%s ago, %d listed)"):format(
@@ -98,7 +99,7 @@ local function refresh(id)
 end
 
 -- The answer came: show it if the tooltip is still on that item.
-ADB:Listen("GUILD_QUOTE", function(_, id) refresh(id) end)
+ADB:Listen("GUILD_CACHE", function() refresh() end)
 ADB:Listen("HISTORY_MERGED", function(_, id) refresh(id) end)
 
 -- Alt pressed over an item tooltip: ask (see above).

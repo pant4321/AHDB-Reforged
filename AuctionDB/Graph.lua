@@ -392,8 +392,10 @@ draw = function()
   local vp = self:SellablePrice(id)
   local info = vp and ("Vendor " .. self:Money(vp)) or "No vendor price"
   local last = self:LastPrice(key, house)
+  local estimate,_,guild=self:LatestPrice(key,house)
+  if guild then last=estimate end
   if last then
-    info = ("%s    %s AH %s ago: min %s, median %s, %d listed"):format(info, house, self:Age(last[1]),
+    info = ("%s    %s AH %s ago: min %s, median %s, %d listed"):format(info, guild and "Guild" or house, self:Age(last[1]),
                                                                        self:Money(last[2]), self:Money(last[3]), last[4])
   end
   frame.info:SetText(info)
@@ -403,7 +405,7 @@ draw = function()
   frame.live:SetEnabled(self:LivePeer() ~= nil)
   for i, h in ipairs(HOUSES) do
     local b = frame.houseButtons[i]
-    b:SetEnabled(self:LastPrice(key, h) ~= nil or self:BestPeer(h) ~= nil)
+    b:SetEnabled(self:LatestPrice(key, h) ~= nil or self:BestPeer(h) ~= nil)
     if h == house then
       b:LockHighlight()
     else
@@ -541,7 +543,7 @@ local function show(self,itemID,link,host)
   -- the open AH, else this character's faction's (another one only when neither we nor a trusted character have
   -- prices there)
   local house = not embedded and self.house or self:PlayerHouse()
-  if not self:LastPrice(itemID, house) and not self:BestPeer(house) then
+  if not self:LatestPrice(itemID, house) and not self:BestPeer(house) then
     for _, h in ipairs(HOUSES) do
       if self:LastPrice(itemID, h) then
         house = h
@@ -558,6 +560,7 @@ local function show(self,itemID,link,host)
 end
 
 local function redraw() if frame and frame:IsVisible() then draw() end end
+ADB:Listen("GUILD_CACHE", redraw)
 ADB:Listen("SCAN_DATA", redraw)
 ADB:Listen("SCAN_LINKS", redraw)
 ADB:Listen("SCAN_TOTALS", redraw)

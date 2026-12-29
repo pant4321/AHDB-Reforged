@@ -4,12 +4,13 @@ local win, updateSidebar, closeDetail, panel
 -- Keep names and ordering across opens. Prices stay in the authoritative history.
 local cache
 local function price(row)
-  local p,isBrowse
+  local p,isBrowse,isGuild
   if A.LatestPrice then
-    p,isBrowse=A:LatestPrice(row.id,cache.house)
+    p,isBrowse,isGuild=A:LatestPrice(row.id,cache.house)
   else
     p=A:LastPrice(row.id,cache.house)
   end
+  row.guild=isGuild
   row.ts,row.qty,row.browse=p and p[1],p and p[4],isBrowse or nil
   row.price=p and p[2]>0 and p[2] or nil
   row.median=(not isBrowse) and p and p[3]>0 and p[3] or nil
@@ -112,7 +113,7 @@ local function paint(f)
       else
         b.val[3]:SetText(money(r.fee or r.median))
         b.val[4]:SetText(r.qty or "-")
-        b.val[5]:SetText(r.ts and (A:Age(r.ts)..(r.browse and "*" or "")) or "")
+        b.val[5]:SetText(r.ts and (A:Age(r.ts)..(r.guild and " G" or r.browse and "*" or "")) or "")
       end
       b:Show()
     else b:Hide() end
@@ -181,11 +182,11 @@ end
 local function index(f)
   local house=A:PlayerHouse()
   local h=A:SavedHouse(house)
-  if not h then cache=nil return end
+  h=h or {items={},daily={}}
   if not cache or cache.house~=house or cache.dirty then
     local previous=cache and cache.house==house and cache.lookup or {}
     local rows,lookup,classes={},{},{}
-    for _,source in ipairs({h.items,h.daily,A.BrowsePrices and A:BrowsePrices(house) or {}}) do
+    for _,source in ipairs({h.items,h.daily,A.BrowsePrices and A:BrowsePrices(house) or {},A:GuildPrices(house) or {}}) do
       for id in pairs(source) do
         if type(id)=="number" and not lookup[id] then
           local row=previous[id] or {id=id,name="#"..id}
@@ -531,6 +532,10 @@ local function refresh()
     selectMode(win,1,true)
   end
 end
+A:Listen("GUILD_CACHE",function()
+  refresh()
+  if win and win:IsShown() and win.mode==3 then selectMode(win,3,true) end
+end)
 A:Listen("SCAN_DATA",refresh)
 A:Listen("SCAN_TOTALS",refresh)
 A:Listen("BROWSE_PRICES",refresh)

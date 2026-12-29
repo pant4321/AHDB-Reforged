@@ -1,100 +1,140 @@
--- Two isolated clients, using real Comm.lua framing, dispatch and queues.
-local now,wire=100000,{}
-local function client(name,stamp)
-  local timers={}
+-- Simulate multiple independent clients with real scheduling, message framing
+-- and saved history. No live guild traffic.
+math.randomseed(41)
+local now, clients, timers, sent = 200000, {}, {}, 0
+local drop, corrupt, throttle = true, false, true
+local function advance(duration)
+  local deadline=now+duration
+  while true do
+    local j
+    for i,t in ipairs(timers) do
+      if t.at<=deadline and (not j or t.at<timers[j].at) then j=i end
+    end
+    if not j then now=deadline return end
+    local t=table.remove(timers,j)
+    now=t.at
+    if not t.owner.closed then t.fn() end
+  end
+end
+local function client(name,sv)
+  local a={myName=name,events={},listeners={},trusted={},db={},guild="Guild",h={items={},daily={},scans={}}}
+  clients[#clients+1]=a
+  local function deliver(prefix,text,channel)
+    assert(channel=="GUILD" and #text<=255)
+    if text:sub(1,1)=="K" and throttle then throttle=false return 1 end
+    sent=sent+1
+    for _,b in ipairs(clients) do
+      if not b.closed and a.guild==b.guild and b~=a then
+        local msg=text
+        if b.myName=="Alice" and msg:match("^K;") then
+          if drop then drop=false msg=nil
+          elseif corrupt then msg=msg:gsub(".$","!") end
+        end
+        if msg then b.events.CHAT_MSG_ADDON(b,prefix,msg,channel,a.myName) end
+      end
+    end
+    return 0
+  end
   local env=setmetatable({
-    GetTime=function() return now end, GetServerTime=function() return now end,
-    IsInGuild=function() return true end,GetGuildInfo=function() return "Guild" end,
-    AuctionDBForeverChar={},Enum={SendAddonMessageResult={Success=0,AddonMessageThrottle=1}},
-    C_Timer={After=function(delay,fn) timers[#timers+1]={delay,fn} end},
-    C_ChatInfo={SendAddonMessage=function(prefix,text,channel,to)
-      wire[#wire+1]={name,text,channel,to}
-      return 0
-    end}
+    GetTime=function() return now end,GetServerTime=function() return math.floor(now) end,
+    IsInGuild=function() return a.guild~=nil end,GetGuildInfo=function() return a.guild end,
+    AuctionDBForeverChar=sv or {},Enum={SendAddonMessageResult={Success=0,AddonMessageThrottle=1}},
+    C_Timer={After=function(delay,fn) timers[#timers+1]={at=now+math.max(.01,delay),fn=fn,owner=a} end},
+    C_ChatInfo={SendAddonMessage=deliver},wipe=function(t) for k in pairs(t) do t[k]=nil end end
   },{__index=_G})
-  local a={myName=name,stamp=stamp,env=env,trusted={},events={},listeners={},B36=tostring}
+  a.char=env.AuctionDBForeverChar
+  a.sv={houses={["rp Alliance"]=a.h}}
   function a:On(k,fn) self.events[k]=fn end
   function a:Listen(k,fn) self.listeners[k]=fn end
   function a:Fire(k,...) if self.listeners[k] then self.listeners[k](self,...) end end
   function a:AddCommand() end
   function a:Debug() end
+  function a:Age(t) return tostring(now-t) end
   function a:PlayerHouse() return "Alliance" end
   function a:HouseKey(h) return "rp "..h end
-  function a:SavedHouse() return {scans={{self.stamp}}} end
-  function a:LastPrice(id) if id==123 then return {self.stamp,100,150,9} end end
-  a.LatestPrice=a.LastPrice
-  function a:enable(value)
-    env.AuctionDBForeverChar.guildPrices=value
+  function a:SavedHouse(h) if h=="Alliance" then return self.h end end
+  function a:enable(v)
+    self.char.guildPrices=v
     self:Fire("OPTION_CHANGED","guildPrices")
   end
-  function a:receive(m) self.events.CHAT_MSG_ADDON(self,"AHDB",m[2],m[3],m[1]) end
-  function a:pump()
-    for i,t in ipairs(timers) do
-      if t[1]==0.25 then table.remove(timers,i) t[2]() return end
-    end
+  function a:scan(n,ts)
+    self.h.scans={{ts}}
+    self.h.items={}
+    for i=1,n do self.h.items[i]=table.concat({ts,100+i,200+i,i},",") end
+    self:Fire("SCAN_TOTALS",{house=self.h,ts=ts})
   end
-  for _,file in ipairs({"Comm","Guild"}) do
+  for _,file in ipairs({"History","Comm","Guild"}) do
     setfenv(assert(loadfile("AuctionDB/"..file..".lua")),env)("AuctionDB",a)
   end
+  a:Fire("LOGIN")
   return a
 end
-local a,b=client("Alice",99000),client("Bob",99900)
-a:enable(false)
-assert(#wire==0)
+
+local a,b,c,d=client("Alice"),client("Bob"),client("Claire"),client("Dan")
+local first=199990
+b:scan(7800,first)
 a:enable(true)
-b:enable(true)
-assert(#wire==2 and wire[1][3]=="GUILD")
-a:receive(wire[2])
-b:receive(wire[1])
-a:pump()
-b:pump()
-a:receive({"Other","P;0;1/1;1,rp Alliance,99500,0","GUILD"})
-a:receive({"Wrong","P;0;1/1;1,rp Horde,99999,0","GUILD"})
-a:receive({"Unknown","P;0;1/1;1,rp Alliance,99999,0","PARTY"})
-assert(not a:GuildQuote(123))
-assert(#wire==3 and wire[3][4]=="Bob" and wire[3][3]=="WHISPER")
-b:receive({"Stranger",wire[3][2],"WHISPER"})
-b:receive({"Alice","Q;1;1/1;123,Alliance:0:1","WHISPER"})
-assert(#wire==3 and not next(b.peers))
-b:receive(wire[3])
-assert(#wire==4 and wire[4][4]=="Alice")
-a:receive({"Other",wire[4][2],"WHISPER"})
-a:receive({"Bob",wire[4][2]:gsub("100,150","200,100"),"WHISPER"})
-assert(not a:GuildQuote(123))
-a:receive(wire[4])
-local p=a:GuildQuote(123)
-assert(p[1]==99900 and p[2]==100 and p[3]==150 and p[4]==9)
-assert(not next(a.peers) and a:LastPrice(123)[1]==99000)
-a.stamp=99950
-assert(not a:GuildQuote(123))
-a.stamp=99000
-now=now+2
-a:GuildQuote(456)
-a:enable(false)
-a:pump()
-assert(#wire==4 and not a:GuildQuote(123))
-now=now+181
-b:receive(wire[3])
-b:pump()
-assert(#wire==4)
-print("guild network checks passed")
-assert(a:GuildStatus()=="Disabled")
-local c=client("Claire",99000)
-local joined=false
-c.env.IsInGuild=function() return joined end
-function c:Age(ts) return tostring(now-ts).."s" end
 c:enable(true)
-assert(c:GuildStatus()=="Waiting for guild" and #wire==4)
-joined=true
+b:enable(true)
+advance(20)
+assert(not a:GuildPrices("Alliance") and not c:GuildPrices("Alliance"))
+assert(not drop and not throttle)
+advance(260)
+assert(a.char.guildCache and c.char.guildCache and not d.char.guildCache)
+assert(not a:LastPrice(1,"Alliance") and not a:GuildPrices("Neutral"))
+for i=1,7800 do
+  local p,browse,guild=a:LatestPrice(i,"Alliance")
+  assert(guild and not browse and p[1]==first and p[2]==100+i and p[3]==200+i and p[4]==i)
+end
+print("7800 items, 2 receivers, one dropped packet, messages",sent,"saved bytes",#a.char.guildCache.data)
+assert(sent<900)
+a.h.items[1]="200001,5,6,7"
+assert(a:LatestPrice(1,"Alliance")[2]==5)
+a.h.browsePrices={ts=200002,data="1,3,12"}
+assert(a:LatestPrice(1,"Alliance")[2]==3)
+a.closed=true
+a=client("Alice",a.char)
+advance(7)
+assert(a:GuildPrices("Alliance")[7800])
+corrupt=true
+b:scan(20,200280)
+advance(15)
+assert(a:LatestPrice(1,"Alliance")[1]==first and c:LatestPrice(1,"Alliance")[1]==200280)
+corrupt=false
+advance(100)
+assert(a:LatestPrice(1,"Alliance")[1]==200280 and not a:LatestPrice(7800,"Alliance"))
+a:enable(false)
+assert(not a.char.guildCache and not a:GuildPrices("Alliance"))
+c.guild=nil
 c.events.PLAYER_GUILD_UPDATE()
-assert(#wire==5 and c:GuildStatus():find("No guildmates"))
-c:receive(wire[2])
-local status,latest=c:GuildStatus()
-assert(status:find("1 guildmate$") and latest:find("Last scan"))
-joined=false
+assert(c:GuildStatus()=="Waiting for guild" and not c.char.guildCache)
+c.guild="Other"
 c.events.PLAYER_GUILD_UPDATE()
-assert(c:GuildStatus()=="Waiting for guild")
-joined=true
-c.events.PLAYER_GUILD_UPDATE()
-assert(c:GuildStatus():find("No guildmates"))
-print("guild status checks passed")
+assert(not c:GuildPrices("Alliance"))
+print("guild cache checks passed")
+-- A secondary pass should finish before the next snapshot is offered.
+a:enable(true)
+advance(30)
+assert(a:LatestPrice(1,"Alliance")[1]==200280)
+local stamp=math.floor(now)
+b.h.scans={{stamp}}
+b.h.items={[1]=stamp..",9,10,11"}
+b.scanState="totals"
+local e={house=b.h,ts=stamp}
+b:Fire("SCAN_DATA",e)
+advance(25)
+assert(a:LatestPrice(1,"Alliance")[1]==200280)
+b.h.items[1]=stamp..",9,10,999"
+b.scanState=nil
+b:Fire("SCAN_TOTALS",e)
+advance(12)
+assert(a:LatestPrice(1,"Alliance")[4]==999)
+local expired=a.char.guildCache
+assert(expired and expired.ts==stamp)
+a:enable(false)
+b:enable(false)
+now=now+86401
+local late=client("Late",{guildPrices=true,guildCache=expired})
+late:enable(true)
+assert(not late.char.guildCache and not late:GuildPrices("Alliance"))
+print("secondary scan and expiration checks passed")

@@ -426,6 +426,7 @@ A:On("TRADE_SKILL_SHOW",function()
   watcher:Show()
   refresh()
 end)
+A:Listen("GUILD_CACHE",refresh)
 A:On("TRADE_SKILL_UPDATE",refresh)
 A:On("TRADE_SKILL_CLOSE",function()
   open=false

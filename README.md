@@ -23,11 +23,11 @@ Before downgrading, use `/ahdb storage legacy` and exit immediately if the expor
 
 AHDB asks once per character whether to share prices. If you opt in without a guild, sharing starts when you join one. Change your choice in **/ahdb > Advanced** or use `/ahdb guild on` and `/ahdb guild off`.
 
-Hover over an item to check for a newer price. **Guild AH** shows the freshest reply in your tooltip. It stays out of your saved history, crafting costs and shopping lists.
+Anyone running RC4 or later with sharing on can contribute their latest faction AH scan. AHDB broadcasts item IDs, minimums, medians and quantities over the hidden guild addon channel. It never sends your hover activity, shopping lists or sales records. Everyone in the guild can receive the broadcasts.
 
-Run `/ahdb guild` to see how many guildmates are sharing and when they last scanned. Both players need guild sharing enabled and the same faction market. Scans expire after 24 hours. A member who logs off can still appear for three minutes.
+Use `/ahdb guild` to check progress. Transfers can take several minutes. You can close the AH and keep playing. AHDB requests missing packets and keeps the previous prices until a complete snapshot passes validation. Logging out interrupts a transfer. Completed snapshots survive reloads for up to 24 hours.
 
-AHDB sends scan times over the guild addon channel. An item check sends the ID privately to one guildmate, at most once per second. Their addon replies with the scan time, minimum, median and quantity. Guild chat stays quiet. Sharing doesn't grant access to live searches.
+The newer price wins for each item. **Guild AH** in tooltips and **G** beside the age in `/ah` mark guild prices. Shopping lists and crafting estimates use them too. Guildmates can supply inaccurate prices, so check listings before buying or selling. Your price history, neutral AH and suffix-specific prices stay separate. Turning sharing off or leaving the guild clears the cache.
 
 ## Troubleshooting
 

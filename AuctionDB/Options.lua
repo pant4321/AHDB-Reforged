@@ -108,7 +108,7 @@ local function build()
       elseif name=="Advanced" then
         local status,latest=A:GuildStatus()
         info:SetText("|cffffd100Guild prices|r   "..status..(latest and "\n"..latest or "")..
-          "\n\nWhen enabled, you share scan times with your guild. Hovering an item can send its ID to one guildmate.")
+          "\n\nShare full scan prices for this faction. Guild prices stay separate from your own history.")
       elseif name=="Data" then info:SetText(A:StorageSummary())
       elseif name=="General" then info:SetText("/ahreforged opens the database.   /ahdb help lists commands.") end
     end
@@ -148,7 +148,7 @@ local function offerGuildPrices()
     end
     line(21,"GameFontNormalLarge","AHDB Reforged")
     line(49,"GameFontNormal","Share AH prices with your guild?")
-    line(74,"GameFontHighlight","See newer prices in tooltips. AHDB shares scan times with your guild and sends item IDs privately when you hover. Guild chat stays quiet.")
+    line(74,"GameFontHighlight","Share your latest scan with guildmates. Newer guild prices appear in tooltips, the AH browser, crafting costs and shopping lists.")
     prompt.note=line(140,"GameFontHighlightSmall","")
     local function choose(value)
       if AuctionDBForeverChar.guildPrices==nil then A:SetOption("guildPrices",value) end

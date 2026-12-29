@@ -66,6 +66,7 @@ local function pump()
   table.remove(queue, 1)
   if not m[3] then lastSent[m[1]] = GetTime() end
   if r ~= Enum.SendAddonMessageResult.Success then ADB:Debug("message to %s not sent: %s", m[1], resultName(r)) end
+  if m.done then m.done() end
   C_Timer.After(SPACING, pump)
 end
 
@@ -83,8 +84,8 @@ function ADB:Send(to, kind, id, payload, what, scope)
 end
 
 -- One short message on a party / raid / guild channel.
-function ADB:SendGroup(channel, kind, payload, what, scope)
-  queue[#queue + 1] = {channel, ("%s;0;1/1;%s"):format(kind, payload), channel, scope=scope}
+function ADB:SendGroup(channel, kind, payload, what, scope, done)
+  queue[#queue + 1] = {channel, ("%s;0;1/1;%s"):format(kind, payload), channel, scope=scope, done=done}
   self:Debug("to %s: %s", channel, what or kind)
   if not sending then
     sending = true
@@ -103,10 +104,7 @@ ADB:On("CHAT_MSG_ADDON", function(self, prefix, text, channel, sender)
     if fn and sender ~= self.myName then fn(self, sender, channel, payload) end
     return
   end
-  if kind=="U" or kind=="V" then
-    if i=="1" and n=="1" then self:GuildMessage(sender,kind,id,payload) end
-    return
-  end
+  if kind=="U" or kind=="V" then return end -- obsolete guild whispers
   local lname = sender:lower()
   if not self.trusted[lname] then return end
   i, n = tonumber(i), tonumber(n)

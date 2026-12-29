@@ -410,13 +410,17 @@ function ADB:BrowsePrice(itemID, house)
   return items and items[itemID]
 end
 
--- Newer of full-scan LastPrice and browse-only BrowsePrice; returns point, isBrowse.
+-- Freshest estimate for display and crafting. Returns point, isBrowse, isGuild.
 -- Keeps LastPrice strictly full-scan-only for peer sync, graphs, and totals correction.
 function ADB:LatestPrice(itemID, house)
   local p = self:LastPrice(itemID, house)
   local bp = self:BrowsePrice(itemID, house)
-  if bp and (not p or bp[1] > p[1]) then return bp, true end
-  return p, false
+  local browse=bp and (not p or bp[1]>p[1])
+  if browse then p=bp end
+  local prices=self.GuildPrices and self:GuildPrices(house)
+  local guild=prices and prices[itemID]
+  if guild and (not p or guild[1]>p[1]) then return guild,false,true end
+  return p,browse or false,false
 end
 
 ADB:Listen("BROWSE_PRICES", function() wipe(browseCache) end)

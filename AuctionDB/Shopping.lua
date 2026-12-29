@@ -137,6 +137,7 @@ local function import(raw,done)
     end
   end
   include(A:SavedHouse(A:PlayerHouse()))
+  include({items=A:GuildPrices(A:PlayerHouse()) or {},daily={}})
   for _,h in pairs(A.sv.houses or {}) do include(h) end
   for _,spec in pairs(AuctionDBForeverChar.craftBook or {}) do
     for id in pairs(spec.needs or {}) do if not seen[id] then ids[#ids+1]=id seen[id]=true end end
@@ -562,5 +563,5 @@ function A:SetTrackerMode(value)
 end
 local function refresh() A:RefreshShopping() end
 A:On("BAG_UPDATE_DELAYED",refresh)
-for _,event in ipairs({"LOGIN","AH_SHOW","AH_CLOSED","SCAN_DATA","SCAN_TOTALS","BROWSE_PRICES"}) do A:Listen(event,refresh) end
+for _,event in ipairs({"LOGIN","AH_SHOW","AH_CLOSED","SCAN_DATA","SCAN_TOTALS","BROWSE_PRICES","GUILD_CACHE"}) do A:Listen(event,refresh) end
 A:AddCommand("shopping",function() A:OpenShopping() end,"shopping - shopping lists")
