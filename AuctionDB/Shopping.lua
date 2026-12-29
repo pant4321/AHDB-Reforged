@@ -7,9 +7,25 @@ local function book()
   local db=char.shopping
   return db,db.lists[db.active]
 end
+-- Base crafting materials can be imported before the client has cached item names.
+local materials={
+  [2840]="Copper Bar",[3576]="Tin Bar",[2841]="Bronze Bar",[2842]="Silver Bar",
+  [3575]="Iron Bar",[3577]="Gold Bar",[3859]="Steel Bar",[3860]="Mithril Bar",
+  [6037]="Truesilver Bar",[12359]="Thorium Bar",[12360]="Arcanite Bar",
+  [2835]="Rough Stone",[2836]="Coarse Stone",[2838]="Heavy Stone",
+  [7912]="Solid Stone",[12365]="Dense Stone",
+  [2589]="Linen Cloth",[2592]="Wool Cloth",[4306]="Silk Cloth",
+  [4338]="Mageweave Cloth",[14047]="Runecloth",[14256]="Felcloth",
+  [2996]="Bolt of Linen Cloth",[2997]="Bolt of Woolen Cloth",[4305]="Bolt of Silk Cloth",
+  [4339]="Bolt of Mageweave",[14048]="Bolt of Runecloth",
+  [2318]="Light Leather",[2319]="Medium Leather",[4234]="Heavy Leather",
+  [4304]="Thick Leather",[8170]="Rugged Leather"
+}
+local materialIDs={}
+for id,name in pairs(materials) do materialIDs[name:lower()]=id end
 local function lookup(id)
   local name=C_Item.GetItemInfo(id)
-  return name or (C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
+  return name or (C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or materials[id]
 end
 local function itemName(id)
   return lookup(id) or ("#"..id)
@@ -43,7 +59,7 @@ end
 
 -- Only exact matches. Resolve all lines before applying the import.
 local function clean(s)
-  return (s:gsub("\194\160"," "):gsub("\226\128\175"," "):gsub("\226\128\139","")
+  return (s:gsub("\226\129\160",""):gsub("\226\128\142",""):gsub("\194\160"," "):gsub("\226\128\175"," "):gsub("\226\128\139","")
     :gsub("\239\187\191",""):gsub("%s+"," "):match("^%s*(.-)%s*$"))
 end
 local function names()
@@ -58,10 +74,10 @@ function A:RememberShoppingItem(id,name)
 end
 local function parse(raw)
   local counts,original={},{}
-  raw=raw:gsub("\226\128\168","\n"):gsub("\226\128\169","\n")
+  raw=raw:gsub("|n","\n"):gsub("\226\128\168","\n"):gsub("\226\128\169","\n")
   -- Some clipboard paths flatten a multiline list into a single line.
   if raw:match("^%s*%d+%s") and not raw:find("[\r\n]") then
-    raw=raw:gsub("(%a)%s+(%d+%s+%a)","%1\n%2")
+    raw=raw:gsub("(%a)%s*(%d+%s+%a)","%1\n%2")
   end
   for line in raw:gmatch("[^\r\n]+") do
     line=clean(line):gsub("\195\151","x")
@@ -98,7 +114,7 @@ local function import(raw,done)
     end
   end
   for name in pairs(counts) do
-    local id=saved[name] or tonumber(name:match("^#?(%d+)$")) or tonumber(name:match("|hitem:(%d+)"))
+    local id=materialIDs[name] or saved[name] or tonumber(name:match("^#?(%d+)$")) or tonumber(name:match("|hitem:(%d+)"))
     if id and id>0 and id<2147483648 then
       take(id,name)
     else
@@ -142,8 +158,12 @@ local function import(raw,done)
         if name then saved[name:lower()]=id take(id,name) end
       end
       for key in pairs(counts) do if saved[key] then take(saved[key],key) end end
-      local unknown=next(counts)
-      if unknown then done(nil,"Not found: "..original[unknown]) else done(batch) end
+      local unknown={}
+      for key in pairs(counts) do unknown[#unknown+1]=original[key] end
+      if #unknown>0 then
+        table.sort(unknown)
+        done(nil,"Not found ("..#unknown.."): "..table.concat(unknown,", "),unknown)
+      else done(batch) end
     end
     if next(missing) then A:LoadItems(missing,finish,3) else finish() end
   end
@@ -178,7 +198,7 @@ local function box(name,w,h)
   return f
 end
 local function editor()
-  local d=box("AHDBShoppingEditor",354,290)
+  local d=box("AHDBShoppingEditor",354,335)
   d:SetPoint("CENTER")
   d:SetFrameStrata("FULLSCREEN_DIALOG")
   table.insert(UISpecialFrames,"AHDBShoppingEditor")
@@ -202,15 +222,23 @@ local function editor()
   scroll:SetScrollChild(e)
   d.edit=e
   d.error=uiText(d,20,-218,315,"GameFontRedSmall")
-  d.ok=uiButton(d,17,-249,150,"Save",function()
+  d.error:SetWordWrap(true)
+  d.error:SetHeight(60)
+  d.ok=uiButton(d,17,-294,150,"Save",function()
     local db=book()
     local list=db.lists[d.index]
     local token=d.token
     local raw=e:GetText():match("^%s*(.-)%s*$")
-    local function finish(amounts,err)
+    local function finish(amounts,err,unknown)
       if token~=d.token or not d:IsShown() then return end
       d.ok:Enable()
-      if err then d.error:SetText(err) return end
+      if err then
+        d.error:SetText(err)
+        if unknown then
+          for _,name in ipairs(unknown) do A:Print("Not found: %s",name) end
+        end
+        return
+      end
       if amounts then add(list,amounts) end
       db.active=d.index
       d:Hide()
@@ -252,7 +280,7 @@ local function editor()
       else finish({[d.id]=qty}) end
     end
   end)
-  uiButton(d,184,-249,150,"Cancel",function() d:Hide() end)
+  uiButton(d,184,-294,150,"Cancel",function() d:Hide() end)
   d:SetScript("OnHide",function() d.token=nil e:ClearFocus() end)
   return d
 end
