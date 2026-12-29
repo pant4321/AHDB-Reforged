@@ -33,7 +33,7 @@ local function estimate(id, saved)
   local house = A:PlayerHouse()
   local total, missing, oldest, unpriced = 0, 0, nil, unknown
   for item, qty in pairs(needs) do
-    local p = A:LastPrice(item, house)
+    local p = (A.LatestPrice and A:LatestPrice(item, house)) or A:LastPrice(item, house)
     local owned = C_Item.GetItemCount(item, false, false, false) or 0
     local need = math.max(0, qty - owned)
     if p and p[2] > 0 then
@@ -223,7 +223,7 @@ local function crafts()
           local link=T.GetRecipeItemLink and T.GetRecipeItemLink(id)
           output=link and tonumber(link:match("item:(%d+)"))
         end
-        local point=output and A:LastPrice(output,A:PlayerHouse())
+        local point=output and ((A.LatestPrice and A:LatestPrice(output,A:PlayerHouse())) or A:LastPrice(output,A:PlayerHouse()))
         local minimum=point and point[2]
         rows[#rows+1]={difficulty(info).."  "..info.name, c.total and A:Money(c.total) or "Incomplete",
           minimum and minimum>0 and A:Money(minimum) or "-",

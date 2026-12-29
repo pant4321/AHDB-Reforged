@@ -35,7 +35,7 @@ local function snapshot(list)
   for id,target in pairs(list.items) do
     local owned=C_Item.GetItemCount(id,false,false,false) or 0
     local needed=math.max(0,target-owned)
-    local p=A:LastPrice(id,A:PlayerHouse())
+    local p=(A.LatestPrice and A:LatestPrice(id,A:PlayerHouse())) or A:LastPrice(id,A:PlayerHouse())
     local cost=needed==0 and 0 or (p and p[2]>0 and p[2]*needed or nil)
     if cost then total=total+cost else unknown=true end
     rows[#rows+1]={id=id,name=itemName(id),owned=owned,target=target,needed=needed,cost=cost}
@@ -554,5 +554,5 @@ function A:RefreshShopping()
 end
 local function refresh() A:RefreshShopping() end
 A:On("BAG_UPDATE_DELAYED",refresh)
-for _,event in ipairs({"LOGIN","AH_SHOW","AH_CLOSED","SCAN_DATA","SCAN_TOTALS"}) do A:Listen(event,refresh) end
+for _,event in ipairs({"LOGIN","AH_SHOW","AH_CLOSED","SCAN_DATA","SCAN_TOTALS","BROWSE_PRICES"}) do A:Listen(event,refresh) end
 A:AddCommand("shopping",function() A:OpenShopping() end,"shopping - shopping lists")

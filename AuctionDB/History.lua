@@ -323,6 +323,45 @@ function ADB:LastPrice(itemID, house)
   return p and point(p)
 end
 
+-- Separate browse-only minimum prices (packed "itemID,min,qty ..." string, 1 SavedVariables constant).
+local browseCache = {}
+function ADB:BrowsePrices(house)
+  local key = self:HouseKey(house)
+  local h = self.sv and self.sv.houses[key]
+  local bp = h and h.browsePrices
+  if not bp or not bp.data or bp.data == "" then
+    browseCache[key] = nil
+    return
+  end
+  local c = browseCache[key]
+  if not c or c.ts ~= bp.ts or c.data ~= bp.data then
+    local items = {}
+    for entry in bp.data:gmatch("%S+") do
+      local id, minP, qty = entry:match("^(%d+),([^,]+),(%d+)$")
+      if id then items[tonumber(id)] = {bp.ts, tonumber(minP), 0, tonumber(qty)} end
+    end
+    c = {ts = bp.ts, data = bp.data, items = items}
+    browseCache[key] = c
+  end
+  return c.items
+end
+
+function ADB:BrowsePrice(itemID, house)
+  local items = self:BrowsePrices(house)
+  return items and items[itemID]
+end
+
+-- Newer of full-scan LastPrice and browse-only BrowsePrice; returns point, isBrowse.
+-- Keeps LastPrice strictly full-scan-only for peer sync, graphs, and totals correction.
+function ADB:LatestPrice(itemID, house)
+  local p = self:LastPrice(itemID, house)
+  local bp = self:BrowsePrice(itemID, house)
+  if bp and (not p or bp[1] > p[1]) then return bp, true end
+  return p, false
+end
+
+ADB:Listen("BROWSE_PRICES", function() wipe(browseCache) end)
+
 -- Typical prices over the last days (default 30): median of the days' lowest prices and of their medians, and how many
 -- days had prices. Computed from the daily history, kept until the next scan or merge.
 local typical = {}

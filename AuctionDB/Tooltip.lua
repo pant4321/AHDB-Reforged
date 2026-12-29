@@ -60,6 +60,16 @@ local function onItemTooltip(tt, data)
     else
       priceLines(self, tt, itemID, house, suffix and (label .. " any suffix") or label, vp)
     end
+    local bp = self.BrowsePrice and self:BrowsePrice(itemID, house)
+    local full = self:LastPrice(itemID, house)
+    if bp and (not full or bp[1] > full[1]) then
+      local below = vp and bp[2] > 0 and bp[2] < vp
+      tt:AddDoubleLine(
+        ("%s browse min%s (%s ago, %d listed)"):format(
+          suffix and (label .. " any suffix") or label,
+          below and " |cFF00FF00< vendor|r" or "", self:Age(bp[1]), bp[4]),
+        self:Money(bp[2]), 0.6, 0.9, 1, 1, 1, 1)
+    end
   end
   -- newer prices from a trusted character of another account (Comm.lua): asked while Alt is held
   local asking

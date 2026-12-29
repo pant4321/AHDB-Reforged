@@ -4,10 +4,15 @@ local win, updateSidebar, closeDetail, panel
 -- Keep names and ordering across opens. Prices stay in the authoritative history.
 local cache
 local function price(row)
-  local p=A:LastPrice(row.id,cache.house)
-  row.ts,row.qty=p and p[1],p and p[4]
+  local p,isBrowse
+  if A.LatestPrice then
+    p,isBrowse=A:LatestPrice(row.id,cache.house)
+  else
+    p=A:LastPrice(row.id,cache.house)
+  end
+  row.ts,row.qty,row.browse=p and p[1],p and p[4],isBrowse or nil
   row.price=p and p[2]>0 and p[2] or nil
-  row.median=p and p[3]>0 and p[3] or nil
+  row.median=(not isBrowse) and p and p[3]>0 and p[3] or nil
 end
 local function describe(r)
   if r.loaded or cache.pending[r.id] then return end
@@ -71,7 +76,7 @@ local function paint(f)
       b.val[2]:SetText(money(r.net or r.price))
       b.val[3]:SetText(money(r.fee or r.median or r.missing))
       b.val[4]:SetText(r.color or r.qty or "-")
-      b.val[5]:SetText(r.ts and A:Age(r.ts) or "")
+      b.val[5]:SetText(r.ts and (A:Age(r.ts)..(r.browse and "*" or "")) or "")
       b:Show()
     else b:Hide() end
   end
@@ -132,7 +137,7 @@ local function index(f)
   if not cache or cache.house~=house or cache.dirty then
     local previous=cache and cache.house==house and cache.lookup or {}
     local rows,lookup,classes={},{},{}
-    for _,source in ipairs({h.items,h.daily}) do
+    for _,source in ipairs({h.items,h.daily,A.BrowsePrices and A:BrowsePrices(house) or {}}) do
       for id in pairs(source) do
         if type(id)=="number" and not lookup[id] then
           local row=previous[id] or {id=id,name="#"..id}
@@ -480,6 +485,7 @@ local function refresh()
 end
 A:Listen("SCAN_DATA",refresh)
 A:Listen("SCAN_TOTALS",refresh)
+A:Listen("BROWSE_PRICES",refresh)
 A:Listen("HISTORY_MERGED",function(_,id,house)
   if cache and cache.house==house and not cache.lookup[id] then cache.dirty=true end
 end)
