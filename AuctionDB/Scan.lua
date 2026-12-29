@@ -151,6 +151,85 @@ end
 -- random suffixes) and their link[k]; with the record full scans option also link[k] of every auction,
 -- allTimeLeft[k], minBid[k], curBid[k]},
 -- also passed with the SCAN_DATA internal event, then with SCAN_LINKS once the links are complete (ADB:CompleteLinks).
+
+-- Incomplete lists are observations only. Never publish them as SCAN_DATA.
+local pending
+local function partial(self, house)
+  self.sv.partial = self.sv.partial or {}
+  local key = self:HouseKey(house)
+  local db = self.sv.partial
+  db[key] = db[key] or { searches = {} }
+  return db[key]
+end
+
+local function checkpoint(self)
+  if not pending then return end
+  local e, rows = pending, {}
+  for i = 1, e.n do
+    local id, qty, price = e.item[i], e.count[i], e.buyout[i]
+    if price > 0 then
+      local unit = math.floor(price / qty)
+      local row = rows[id] or { min = unit, qty = 0 }
+      row.min, row.qty = math.min(row.min, unit), row.qty + qty
+      rows[id] = row
+    end
+  end
+  if e.n > 0 then
+    partial(self, self.scanHouseName).snapshot = { ts = GetServerTime(), n = e.n, rows = rows }
+  end
+end
+ADB:On("PLAYER_LOGOUT", checkpoint)
+
+local AH = C_AuctionHouse
+local function observe(self, key, commodity)
+  if not self.ahOpen then return end
+  local kind = commodity and "Commodity" or "Item"
+  local count = AH["GetNum"..kind.."SearchResults"](key)
+  local info = AH["Get"..kind.."SearchResultInfo"]
+  local full = AH["HasFull"..kind.."SearchResults"](key)
+  local low, total = nil, 0
+  for i = 1, count do
+    local row = info(key, i)
+    if not row then return end
+    local qty = row.quantity or 1
+    local price = commodity and row.unitPrice or row.buyoutAmount
+    if price and price > 0 and qty > 0 then
+      if not commodity then price = math.floor(price / qty) end
+      low, total = math.min(low or price, price), total + qty
+    end
+  end
+  if not low then return end
+  local id = commodity and tostring(key) or table.concat({key.itemID, key.itemLevel or 0,
+    key.itemSuffix or 0, key.battlePetSpeciesID or 0}, "/")
+  local rows = partial(self, self.house).searches
+  if full or not rows[id] or not rows[id].full then
+    rows[id] = { ts = GetServerTime(), min = low, qty = total, full = full }
+  end
+end
+ADB:On("COMMODITY_SEARCH_RESULTS_UPDATED", function(self,id) observe(self,id,true) end)
+ADB:On("ITEM_SEARCH_RESULTS_UPDATED", function(self,key) observe(self,key,false) end)
+
+ADB:AddCommand("partial", function(self, rest)
+  local house = self.house or self.sv.lastHouse
+  if not house then return self:Print("Visit an auction house first") end
+  local db, id = partial(self, house), tonumber(rest)
+  local n = 0
+  local function show(label, row, ts)
+    self:Print("%s: %s minimum, %d seen, %d min ago", label, GetMoneyString(row.min),
+      row.qty, math.floor((GetServerTime()-ts)/60))
+  end
+  local snap = db.snapshot
+  if id and snap and snap.rows[id] then show("Partial scan", snap.rows[id], snap.ts) end
+  for k, row in pairs(db.searches) do
+    n = n + 1
+    if id and tonumber(k:match("^%d+")) == id then
+      show(k .. (row.full and " search" or " partial search"), row, row.ts)
+    end
+  end
+  if not id then self:Print("%s: %d search keys, %d interrupted scan rows. /ahdb partial ITEMID",
+    house, n, snap and snap.n or 0) end
+end, "partial [itemID] - inspect separately saved observations")
+
 function ADB:ReadReplicate()
   local n = C_AuctionHouse.GetNumReplicateItems()
   self:Debug("scan data after %.1fs: %d entries", GetTime() - self.scanStart, n)
@@ -173,11 +252,25 @@ function ADB:ReadReplicate()
   if suffixes then e.gear = {} end
   if suffixes or record then e.link = {} end
   if record then e.allTimeLeft, e.minBid, e.curBid = {}, {}, {} end
+  pending = e
+  e.readTotal, e.readIndex = n, 0
   local withBids = 0
   local i = 0
   local function step()
+    local function interrupted()
+      checkpoint(self)
+      pending, self.scanState = nil, nil
+      self:Print("Interrupted scan: retained %d of %d rows separately. /ahdb partial", e.n, n)
+      self:Fire("SCAN_STATE")
+    end
+    if n == 0 or AH.GetNumReplicateItems() ~= n then return interrupted() end
     local last = math.min(i + BATCH, n) - 1
+    local started = debugprofilestop()
     for idx = i, last do
+      if idx > i and idx % 100 == 0 and debugprofilestop() - started >= 4 then
+        last = idx - 1
+        break
+      end
       local _, _, count, _, _, _, _, minBid, minIncrement, buyout, bidAmount, _, _, owner, _, _, itemID =
         C_AuctionHouse.GetReplicateItemInfo(idx)
       if itemID then
@@ -212,11 +305,15 @@ function ADB:ReadReplicate()
       end
     end
     i = last + 1
+    e.readIndex = i
     if i < n then
       C_Timer.After(0, step)
       return
     end
     self:Debug("read %d entries (%d with a bid) in %.1fs", e.n, withBids, GetTime() - self.scanStart)
+    if e.n ~= n then return interrupted() end
+    pending = nil
+    partial(self, self.scanHouseName).snapshot = nil
     e.withBids = withBids
     local ok, err = pcall(self.RecordHistory, self, e)
     if not ok then
@@ -268,7 +365,7 @@ function ADB:ScanDone(e)
              e.withBids)
   self:Fire("SCAN_STATE")
   self:Fire("SCAN_DATA", e)
-  self:BrowseTotals(e)
+  if self.house == self.scanHouseName then self:BrowseTotals(e) end
   if e.link then
     self:CompleteLinks(e, function()
       if e.gear then self:RecordSuffixes(e) end
@@ -282,29 +379,43 @@ end
 -- them all: an empty browse search, paged to the end (as Auctionator's default scan), gives every item's total quantity
 -- and min price. Items with more listed there than in the scan get that quantity (and that min when lower) in the
 -- scan's point; the median stays the one of the auctions the scan has.
-local BROWSE_RESEND = 3 -- seconds without an answer before sending the request again
-local BROWSE_TRIES = 5
-local BROWSE_MAX = 90 -- seconds for the whole browse
-local browse -- {e, start, last (time of the last answer or request), tries, gen}
-local ourBrowse = false
+-- Only one page in flight. Manual browse requests replace the shared cursor.
+local browse, ourBrowse, foreignList
+-- Wait only for outstanding work. The deadline recovers from a dropped response.
+local pendingUntil, queued = 0, 0
+local function answered() pendingUntil = 0 end
+local function ready() queued = 0 end
+-- Space sends, not replies. A slow response already paid the interval.
+local PAGE_INTERVAL = 0.75
+local function throttled() queued = GetTime() + 8 end
+if C_EventUtils and C_EventUtils.IsEventValid then
+  for event, fn in pairs({
+    AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED = throttled,
+    AUCTION_HOUSE_THROTTLED_SYSTEM_READY = ready,
+    AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED = answered
+  }) do
+    if C_EventUtils.IsEventValid(event) then ADB:On(event, fn) end
+  end
+end
+local function yieldAH(replaced)
+  if ourBrowse then return end
+  pendingUntil = GetTime() + 8
+  if replaced then
+    foreignList = true
+    if browse then
+      browse.more, browse.sent, browse.tries, browse.pages = false, nil, 0, 0
+    end
+  end
+end
 
--- Held while another add-on uses the AH (AuctionDB.ahBusy, e.g. an AHVendorFlip buy): the client keeps only the newest
--- pending query, ours would make theirs go unanswered.
-local function browseQuery()
-  browse.last = GetTime()
-  if ADB.ahBusy then
-    browse.held = true
-    return
-  end
-  browse.held = nil
-  ourBrowse = true
-  if browse.more then
-    C_AuctionHouse.RequestMoreBrowseResults()
-  else
-    C_AuctionHouse.SendBrowseQuery({searchString = "", sorts = {}, filters = {}, itemClassFilters = {}})
-  end
-  ourBrowse = false
-  browse.last = GetTime()
+local function busy()
+  if ADB.ahBusy then return "AH busy" end
+  if GetTime() < queued then return "Throttled" end
+  if GetTime() < pendingUntil then return "AH request" end
+  local frame = AuctionHouseFrame and AuctionHouseFrame.BrowseResultsFrame
+  if foreignList and frame and frame:IsVisible() then return "Viewing results" end
+  if AH.IsThrottledMessageSystemReady and not AH.IsThrottledMessageSystemReady() then return "Throttled" end
+  return false
 end
 
 local function browseEnd(self, why)
@@ -320,34 +431,32 @@ function ADB:BrowseTotals(e)
   if not self.ahOpen then return end
   self.scanState = "totals"
   self:Fire("SCAN_STATE")
-  browse = {e = e, start = GetTime(), tries = 1, gen = {}}
-  browseQuery()
-  local gen = browse.gen
+  local job = {e = e, start = GetTime(), tries = 0, pages = 0, nextPage = GetTime()}
+  browse = job
   local function watch()
-    if not browse or browse.gen ~= gen then return end
+    if browse ~= job then return end
     local now = GetTime()
-    if now - browse.start > BROWSE_MAX then
-      browseEnd(self, "no full answer after " .. BROWSE_MAX .. "s")
-      return
-    end
-    if self.ahBusy then
-      browse.last = now -- no answer expected meanwhile (a buy can also drop our pending request)
-      browse.held = true
-    elseif browse.held then
-      self:Debug("browse: AH free again, request sent")
-      browseQuery()
-    elseif now - browse.last > BROWSE_RESEND then
-      if browse.tries >= BROWSE_TRIES then
-        browseEnd(self, "no answer from the AH")
-        return
+    if now - job.start >= 900 then return browseEnd(self, "scan expired") end
+    local due = now >= job.nextPage and (not job.sent or now - job.sent >= 8 * job.tries)
+    local reason = due and busy()
+    if due and not reason then
+      if job.tries >= 3 then return browseEnd(self, "no answer from the AH") end
+      job.sent, job.tries = now, job.tries + 1
+      job.nextPage = now + PAGE_INTERVAL
+      ourBrowse = true
+      local ok
+      if job.more then
+        ok = pcall(AH.RequestMoreBrowseResults)
+      else
+        foreignList = false
+        ok = pcall(AH.SendBrowseQuery, {searchString = "", sorts = {}, filters = {}, itemClassFilters = {}})
       end
-      browse.tries = browse.tries + 1
-      self:Debug("browse: no answer, request sent again")
-      browseQuery()
+      ourBrowse = false
+      if not ok and browse == job then return browseEnd(self, "query unavailable") end
     end
-    C_Timer.After(1, watch)
+    if browse == job then C_Timer.After(0.1, watch) end
   end
-  C_Timer.After(1, watch)
+  C_Timer.After(0, watch)
 end
 
 -- itemID -> {qty, min, commodity}: minPrice is a unit price only for commodities (else a whole auction's). The AH key
@@ -384,7 +493,31 @@ function ADB:ApplyTotals(e)
   end, 5)
 end
 
+-- Rebuild only the relevant rows from saved history, including earlier corrections.
+ADB:AddCommand("totals", function(self)
+  if not self.ahOpen then return self:Print("Open the auction house first") end
+  if self.scanState then return self:Print("Scan already in progress (%s)", self.scanState) end
+  local h = self:SavedHouse(self.house)
+  local scan = h and h.scans[#h.scans]
+  if not scan or GetServerTime() - scan[1] >= SCAN_COOLDOWN then
+    return self:Print("Need a full scan from the last 15 minutes at this AH. Use /ahdb scan when ready.")
+  end
+  self:Print("Starting totals only for the %s AH scan from %d seconds ago", self.house, GetServerTime()-scan[1])
+  self:BrowseTotals({house=h, ts=scan[1], n=scan[2], nItems=scan[3], byItem={}, retryHouse=self.house})
+end, "totals - retry commodity corrections for the latest recent full scan")
+
 function ADB:CorrectScan(e, totals)
+  local newer = {}
+  if e.retryHouse then
+    for id in pairs(totals) do
+      local point = self:LastPrice(id, e.retryHouse)
+      if point and point[1] == e.ts then
+        e.byItem[id] = {min=point[2], median=point[3], qty=point[4]}
+      elseif point and point[1] > e.ts then
+        newer[id] = true
+      end
+    end
+  end
   local fixed, added, diffs = 0, 0, {}
   for id, t in pairs(e.byItem) do
     local b = totals[id]
@@ -400,7 +533,7 @@ function ADB:CorrectScan(e, totals)
   -- commodities with none of their auctions in the scan: the min price as median too
   local missing = 0
   for id, b in pairs(totals) do
-    if b[3] and not e.byItem[id] and b[1] > 0 then
+    if b[3] and not newer[id] and not e.byItem[id] and b[1] > 0 then
       self:AddHistoryPoint(e.house, id, e.ts, b[2], b[2], b[1])
       missing = missing + 1
       added = added + b[1]
@@ -419,12 +552,14 @@ function ADB:CorrectScan(e, totals)
 end
 
 local function browseResults(self)
-  if not browse then return end
-  browse.last = GetTime()
-  browse.tries = 1
-  if not C_AuctionHouse.HasFullBrowseResults() then
+  if foreignList then answered() end
+  if not browse or not browse.sent or foreignList then return end
+  browse.pages = browse.pages + 1
+  browse.sent, browse.tries = nil, 0
+  if not AH.HasFullBrowseResults() then
     browse.more = true
-    browseQuery()
+    -- Leave a short opportunity for a manual query after each reply.
+    browse.nextPage = math.max(browse.nextPage, GetTime() + 0.1)
     return
   end
   local e = browse.e
@@ -436,11 +571,23 @@ end
 ADB:On("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", browseResults)
 ADB:On("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", browseResults)
 
--- Someone else's browse search (Blizzard UI, other add-ons) replaces the results: give up.
-for _, fn in ipairs({"SendBrowseQuery", "RequestMoreBrowseResults"}) do
-  hooksecurefunc(C_AuctionHouse, fn,
-                 function() if not ourBrowse then ADB:StopTotals("another AH search was made") end end)
+for _, fn in ipairs({"SendBrowseQuery", "RequestMoreBrowseResults", "SearchForFavorites",
+  "SearchForItemKeys", "SearchForSpecificItems"}) do
+  if AH[fn] then hooksecurefunc(AH, fn, function() yieldAH(true) end) end
 end
+for _, fn in ipairs({"SendSearchQuery", "SendSellSearchQuery", "RequestMoreItemSearchResults",
+  "RequestMoreCommoditySearchResults", "PostItem", "PostCommodity", "CancelAuction", "PlaceBid",
+  "StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "QueryOwnedAuctions", "QueryBids"}) do
+  if AH[fn] then hooksecurefunc(AH, fn, function() yieldAH(false) end) end
+end
+for _, event in ipairs({"ITEM_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_UPDATED",
+  "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_CANCELED", "OWNED_AUCTIONS_UPDATED",
+  "BIDS_UPDATED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PURCHASE_SUCCEEDED"}) do
+  if C_EventUtils and C_EventUtils.IsEventValid and C_EventUtils.IsEventValid(event) then
+    ADB:On(event, answered)
+  end
+end
+ADB:Listen("AH_CLOSED", function() foreignList, pendingUntil, queued = false, 0, 0 end)
 
 -- Some auctions have no link yet when the scan is read (their item info is still loading, ~20% of them, all there 3s
 -- later): fetch them again for up to 10s (while the AH is open), then use the item's base link for any still missing
@@ -508,8 +655,39 @@ function ADB:ScanFailed(e, err)
   self:Fire("SCAN_STATE")
 end
 
+local function pauseReason()
+  local reason = busy()
+  if reason == "Throttled" and GetTime() >= queued then
+    -- Readiness can be false while receiving a page or between scheduled requests.
+    if GetTime() < browse.nextPage or (browse.sent and GetTime() - browse.sent < 8) then return false end
+  end
+  return reason
+end
+
+function ADB:ScanProgress()
+  if browse then
+    local reason = pauseReason() or (browse.sent and "Receiving") or "Next page"
+    return ("Totals  -  Pages %d  -  %ds%s"):format(browse.pages,
+      math.floor(GetTime() - browse.start), reason and ("  -  " .. reason) or "")
+  end
+  if self.scanState == "waiting" then
+    return ("Waiting for auction list  -  %ds"):format(math.floor(GetTime() - self.scanStart))
+  end
+  if self.scanState == "reading" and pending and pending.readTotal > 0 then
+    local fraction = pending.readIndex / pending.readTotal
+    return ("Reading  %d / %d auctions  -  %d%%"):format(pending.readIndex,
+      pending.readTotal, math.floor(fraction * 100)), fraction
+  end
+end
+
+ADB:AddCommand("progress", function(self)
+  local status = self:ScanProgress()
+  self:Print("%s", status or self:ScanStatusText())
+end, "progress - current scan progress or cooldown")
+
 -- Scan button text and whether it can be clicked: "Scan", "Scanning" or the time left before the next scan.
 function ADB:ScanButtonState()
+  if browse then return pauseReason() and "Paused" or "Totals", false end
   if self.scanState then return "Scanning", false end
   if not self.ahOpen then return "Scan", false end
   local left = self:ScanCooldownLeft()
@@ -524,15 +702,80 @@ ADB:Listen("AH_SHOW", function(self)
   b:SetSize(110, 22)
   b:SetPoint("BOTTOMRIGHT", AuctionHouseFrame, "TOPRIGHT", 0, 2)
   b:SetScript("OnClick", function() self:Scan() end)
+  -- Cover the disabled button during scans, keeping its OnUpdate running.
+  local bar = CreateFrame("StatusBar", nil, AuctionHouseFrame, "BackdropTemplate")
+  bar:SetFrameLevel(b:GetFrameLevel() + 1)
+  bar:SetSize(140, 18)
+  bar:SetPoint("RIGHT", b, "RIGHT", -3, 0)
+  bar:SetBackdrop({bgFile="Interface\\Tooltips\\UI-Tooltip-Background",
+    edgeFile="Interface\\Tooltips\\UI-Tooltip-Border", edgeSize=12,
+    insets={left=3, right=3, top=3, bottom=3}})
+  bar:SetBackdropColor(0.08, 0.05, 0.02, 1)
+  bar:SetBackdropBorderColor(0.95, 0.78, 0.43, 1)
+  bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+  bar:SetStatusBarColor(0.14, 0.45, 0.21)
+  bar:SetMinMaxValues(0, 1)
+  local label = bar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  label:SetPoint("CENTER")
+  label:SetShadowOffset(1, -1)
+  bar:EnableMouse(true)
+  local function detail()
+    GameTooltip:SetText("AuctionDB")
+    GameTooltip:AddLine(self:ScanProgress() or self:ScanStatusText(), 1, 1, 1)
+    GameTooltip:Show()
+  end
+  bar:SetScript("OnEnter", function()
+    GameTooltip:SetOwner(bar, "ANCHOR_LEFT")
+    detail()
+  end)
+  bar:SetScript("OnLeave", function() if GameTooltip:IsOwned(bar) then GameTooltip:Hide() end end)
+  bar:Hide()
+  local glow = bar:CreateTexture(nil, "ARTWORK")
+  glow:SetTexture("Interface\\TargetingFrame\\UI-StatusBar")
+  glow:SetSize(42, 10)
+  glow:SetVertexColor(0.22, 0.65, 0.34, 0.55)
+  local moving, throttleStart
+  bar:SetScript("OnUpdate", function()
+    if not moving then return end
+    glow:ClearAllPoints()
+    glow:SetPoint("CENTER", bar, "CENTER", 43 * math.sin(GetTime() * 2), 0)
+  end)
   local function update()
+    local status, fraction = self:ScanProgress()
     local text, enabled = self:ScanButtonState()
-    b:SetText(text == "Scan" and "AHDB Scan" or "AHDB " .. text)
+    local reason = browse and pauseReason()
+    if reason == "Throttled" then
+      throttleStart = throttleStart or GetTime()
+      if GetTime() - throttleStart < 3 then reason = nil end
+    else
+      throttleStart = nil
+    end
+    moving = browse ~= nil and not reason
+    if moving then glow:Show() else glow:Hide() end
     b:SetEnabled(enabled)
+    if status then
+      b:SetAlpha(0)
+      bar:SetValue(fraction or 0)
+      if browse then
+        label:SetText(reason and "Paused" or "Updating prices...")
+      elseif fraction then
+        label:SetText(("Scanning %d%%"):format(math.floor(fraction * 100)))
+      else
+        label:SetText("Scanning...")
+      end
+      bar:Show()
+      if GameTooltip:IsOwned(bar) then detail() end
+    else
+      if GameTooltip:IsOwned(bar) then GameTooltip:Hide() end
+      bar:Hide()
+      b:SetAlpha(1)
+      b:SetText("AHDB " .. text)
+    end
   end
   local elapsed = 1
   b:SetScript("OnUpdate", function(_, dt)
     elapsed = elapsed + dt
-    if elapsed < 1 then return end
+    if elapsed < 0.2 then return end
     elapsed = 0
     update()
   end)
@@ -543,3 +786,7 @@ ADB:AddCommand("next", function(self) self:Print(self:ScanStatusText()) end,
                "next - time left before the next full AH scan (also in the minimap button's tooltip)")
 ADB:AddCommand("scan", function(self, rest) self:Scan(rest == "force") end,
                "scan [force] - full AH scan (AH open, once per 15 min; force: ignore AHDB's timer)")
+
+ADB:AddCommand("deep", function(self) self:Scan(false) end, "deep - alias for scan")
+ADB:AddCommand("stoptotals", function(self) self:StopTotals("stopped manually") end,
+  "stoptotals - end the current correction pass")

@@ -1,5 +1,19 @@
 # Auction House DataBase (AHDB) - WoW Forever edition
 
+## pant4321 fork
+
+Based on [MooreaTV's AuctionDB](https://github.com/mooreatv/AuctionDB) v2.8.4.
+Copy the inner `AuctionDB` folder into `Interface/AddOns`. This replaces the original addon and uses its saved data.
+
+- **Market** — Type `/ah` or left-click the minimap button to browse saved faction prices, sales and recipes anywhere.
+- **Sales** — Open your mailbox to record completed sale invoices. Use `/ahdb sales` for character history.
+- **Professions** — Open each profession to cache skill-up recipes. Hover a recipe for material costs or use `/ahdb craft` to compare recipes at saved AH minimums.
+- **Scanning** — Use `/ahdb progress` to check status and `/ahdb totals` to retry corrections within 15 minutes of a full scan. Use `/ahdb partial` to inspect incomplete observations separately.
+
+The following upstream documentation describes the original addon. For this fork, left-clicking the minimap button opens the market.
+
+## Upstream overview
+
 AHDB scans the whole auction house, keeps a price history per item that you can see as a graph (Alt-click any item),
 shows vendor and AH prices in item tooltips and warns you before you list something for less than a vendor would pay.
 Your characters on other accounts can share their prices, and one parked at the AH can look up current prices for you.

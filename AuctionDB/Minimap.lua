@@ -1,5 +1,4 @@
--- Minimap button (option "Minimap button"): tooltip with the time left before the next full scan, left click prints
--- it, right click for the options, drag to move it around the minimap.
+-- Left click opens the saved market. Right click opens options.
 local _, ADB = ...
 
 local button
@@ -16,7 +15,7 @@ local function tooltip(b)
   GameTooltip:SetText("AHDB " .. ADB.version)
   local text = ADB:ScanStatusText()
   GameTooltip:AddLine(text:sub(1, 1):upper() .. text:sub(2), 1, 1, 1)
-  GameTooltip:AddLine("Alt-click any item: price history", 0.6, 0.9, 1)
+  GameTooltip:AddLine("Left-click: Market", 0.6, 0.9, 1)
   GameTooltip:AddLine("Right-click: options, drag: move", 0.6, 0.9, 1)
   GameTooltip:Show()
 end
@@ -46,7 +45,8 @@ local function build()
     if mouse == "RightButton" then
       Settings.OpenToCategory(ADB.category:GetID())
     else
-      ADB:Print(ADB:ScanStatusText())
+      GameTooltip:Hide()
+      ADB:ToggleMarket()
     end
   end)
   -- one OnUpdate for both: while dragging the button follows the cursor (which leaves the button, so OnLeave must not

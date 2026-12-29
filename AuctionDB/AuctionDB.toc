@@ -30,3 +30,5 @@ Sell.lua
 Options.lua
 Minimap.lua
 Bug.lua
+Economy.lua
+Market.lua
