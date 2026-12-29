@@ -480,7 +480,12 @@ function ADB:RecordHistory(e)
   local scans = self.scanHouse.scans
   scans[#scans + 1] = {ts, e.n, nItems}
   while #scans > 100 do table.remove(scans, 1) end
-  self:CompactHistory(self.scanHouse, ts)
+  if self.CompactHistoryAsync then
+    local target = self.scanHouse
+    C_Timer.After(0, function() self:CompactHistoryAsync(target, ts) end)
+  else
+    self:CompactHistory(self.scanHouse, ts)
+  end
   e.byItem = byItem
   e.nItems = nItems
 end
@@ -712,7 +717,7 @@ function ADB:BrowseTotals(e)
   self.scanState = "totals"
   self:Fire("SCAN_STATE")
   local job = {
-    e = e, house = self.house, start = GetTime(), pausedTotal = 0, tries = 0, pages = 0,
+    e = e, house = self.house, start = GetTime(), wallStart = GetServerTime(), pausedTotal = 0, tries = 0, pages = 0,
     nextPage = GetTime(), interval = MIN_INTERVAL, clean = 0, throttleWaits = 0, replyTime = 0, gen = 0,
   }
   if sellVisible() then
@@ -940,8 +945,9 @@ local function browseResults(self)
   local e = browse.e
   if e.fallback then e.ts = GetServerTime() end
   local elapsed = now - browse.start - (browse.pausedTotal or 0)
-  self:Debug("browse: %d results in %.1fs (%d pages, %.2fs avg reply, %d throttles, %.2fs interval, %s)",
-    #results, elapsed, browse.pages, (browse.replyTime or 0) / math.max(1, browse.pages),
+  local wallElapsed = math.max(0, GetServerTime() - (browse.wallStart or GetServerTime()) - math.floor(browse.pausedTotal or 0))
+  self:Debug("browse: %d results in %.1fs (%ds wall, %d pages, %.2fs avg reply, %d throttles, %.2fs interval, %s)",
+    #results, elapsed, wallElapsed, browse.pages, (browse.replyTime or 0) / math.max(1, browse.pages),
     browse.throttleWaits or 0, browse.interval or MIN_INTERVAL, browse.filtered and "non-gear" or "all")
   browse = nil
   pokeBrowse = nil
@@ -1225,6 +1231,8 @@ ADB:Listen("AH_SHOW", function(self)
         end
       elseif self.scanState == "saving_browse" or self.scanState == "saving_totals" then
         label:SetText("Saving prices...")
+      elseif self.scanState == "waiting" and self.scanStart then
+        label:SetText(("Waiting %ds..."):format(math.max(0, math.floor(GetTime() - self.scanStart))))
       elseif fraction then
         label:SetText(("Scanning %d%%"):format(math.floor(fraction * 100)))
       else

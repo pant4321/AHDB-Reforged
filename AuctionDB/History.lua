@@ -223,6 +223,65 @@ function ADB:CompactHistory(house, now)
   self:Debug("history: %d items rolled into daily, %d trimmed", rolled, dropped)
 end
 
+-- Non-blocking version of CompactHistory for post-scan use (4ms/frame budget so midnight rollups don't freeze the UI).
+local compacting = {}
+function ADB:CompactHistoryAsync(house, now)
+  if compacting[house] then return end
+  compacting[house] = true
+  house.scans = sinceLaunch(house.scans)
+  local cutoff = recentDay(house, now)
+  local oldest = math.max(now - DAILY_DAYS * DAY, LAUNCH)
+  local itemKeys, dailyKeys = {}, {}
+  for id in pairs(house.items) do itemKeys[#itemKeys + 1] = id end
+  for id in pairs(house.daily) do dailyKeys[#dailyKeys + 1] = id end
+  local i, j, rolled, dropped = 1, 1, 0, 0
+  local function step()
+    local started = debugprofilestop()
+    while i <= #itemKeys do
+      local id = itemKeys[i]
+      i = i + 1
+      local s = house.items[id]
+      if s then
+        local first = tonumber(s:match("^(%d+)"))
+        if not first or day(first) < cutoff then
+          local keep, old = {}, {}
+          for _, p in ipairs(decode(s)) do
+            if day(p[1]) < cutoff then old[#old + 1] = p else keep[#keep + 1] = p end
+          end
+          store(house.daily, id, mergeDaily(decode(house.daily[id]), rollup(old)))
+          store(house.items, id, keep)
+          rolled = rolled + 1
+        end
+      end
+      if debugprofilestop() - started >= 4 then
+        C_Timer.After(0, step)
+        return
+      end
+    end
+    while j <= #dailyKeys do
+      local id = dailyKeys[j]
+      j = j + 1
+      local s = house.daily[id]
+      if s then
+        local first = tonumber(s:match("^(%d+)"))
+        if not first or first < oldest then
+          local keep = {}
+          for _, p in ipairs(decode(s)) do if p[1] >= oldest then keep[#keep + 1] = p end end
+          store(house.daily, id, keep)
+          dropped = dropped + 1
+        end
+      end
+      if debugprofilestop() - started >= 4 then
+        C_Timer.After(0, step)
+        return
+      end
+    end
+    compacting[house] = nil
+    self:Debug("history: %d items rolled into daily, %d trimmed (async)", rolled, dropped)
+  end
+  C_Timer.After(0, step)
+end
+
 -- Every scan point {ts, min, median, qty} of the last 2 days, oldest first.
 function ADB:RecentHistory(itemID, house)
   local h = self:SavedHouse(house)
