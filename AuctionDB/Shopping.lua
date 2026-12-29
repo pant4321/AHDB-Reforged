@@ -408,7 +408,7 @@ local function buildTracker()
   t:SetScript("OnDragStart",t.StartMoving)
   t:SetScript("OnDragStop",t.StopMovingOrSizing)
   t.title=uiText(t,16,-17,207,"GameFontNormal")
-  uiButton(t,230,-11,30,"x",function() book().track=false t:Hide() end)
+  uiButton(t,230,-11,30,"x",function() book().track=false A:RefreshShopping() end)
   t.rows={}
   for i=1,8 do
     local b=CreateFrame("Button",nil,t)
@@ -443,11 +443,14 @@ function A:BuildShopping(parent,button,text,panel)
     local db,l=book()
     prompt("delete",#db.lists==1 and "Clear list?" or "Delete list?",l.name)
   end)
-  f.track=button(f,669,-35,126,"Tracker",function()
-    local db=book()
-    db.track=not db.track
+  text(f,495,-40,70,"GameFontNormal"):SetText("Tracker")
+  local function setMode(mode)
+    book().track=mode
     A:RefreshShopping()
-  end)
+  end
+  f.off=button(f,564,-35,54,"Off",function() setMode(false) end)
+  f.track=button(f,620,-35,83,"AH only",function() setMode(true) end)
+  f.always=button(f,705,-35,90,"Always",function() setMode("always") end)
   f.names={}
   for i=1,13 do
     local b=button(rail,8,-9-(i-1)*27,156,"",function(self)
@@ -496,7 +499,7 @@ function A:BuildShopping(parent,button,text,panel)
 end
 function A:RefreshShopping()
   local db,list=book()
-  local show=db.track and self.ahOpen
+  local show=db.track=="always" or (db.track and self.ahOpen)
   if not show and tracker then tracker:Hide() end
   if not show and not (page and page:IsVisible()) then return end
   local rows,total=snapshot(list)
@@ -509,7 +512,9 @@ function A:RefreshShopping()
       b:SetShown(l~=nil)
       if l then b:SetText(l.name) b:SetEnabled(b.index~=db.active) end
     end
-    f.track:SetText(db.track and "Tracker on" or "Tracker off")
+    f.off:SetEnabled(not not db.track)
+    f.track:SetEnabled(db.track~=true)
+    f.always:SetEnabled(db.track~="always")
     f.remove:SetText(#db.lists==1 and "Clear" or "Delete")
     f.total:SetText(total)
     f.empty:SetText(#rows==0 and "Add items or paste a list" or "")
@@ -549,5 +554,5 @@ function A:RefreshShopping()
 end
 local function refresh() A:RefreshShopping() end
 A:On("BAG_UPDATE_DELAYED",refresh)
-for _,event in ipairs({"AH_SHOW","AH_CLOSED","SCAN_DATA","SCAN_TOTALS"}) do A:Listen(event,refresh) end
+for _,event in ipairs({"LOGIN","AH_SHOW","AH_CLOSED","SCAN_DATA","SCAN_TOTALS"}) do A:Listen(event,refresh) end
 A:AddCommand("shopping",function() A:OpenShopping() end,"shopping - shopping lists")
