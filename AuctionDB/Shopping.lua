@@ -203,11 +203,53 @@ local function editor()
   d:SetFrameStrata("FULLSCREEN_DIALOG")
   table.insert(UISpecialFrames,"AHDBShoppingEditor")
   d.title=uiText(d,19,-20,316,"GameFontNormalLarge")
-  d.target=uiButton(d,18,-48,318,"",function()
-    local db=book()
-    d.index=d.index%#db.lists+1
-    d.target:SetText(db.lists[d.index].name)
+  d.listLabel=uiText(d,20,-54,64,"GameFontNormal")
+  d.listLabel:SetText("List")
+  local menu=CreateFrame("Frame",nil,d,"BackdropTemplate")
+  d.listMenu=menu
+  menu:SetFrameLevel(d:GetFrameLevel()+15)
+  menu:SetBackdrop({bgFile="Interface/Buttons/WHITE8X8",edgeFile="Interface/Tooltips/UI-Tooltip-Border",edgeSize=10})
+  menu:SetBackdropColor(.06,.045,.03,1)
+  menu:EnableMouse(true)
+  menu:EnableMouseWheel(true)
+  menu:Hide()
+  local choices={}
+  local function render()
+    local lists=book().lists
+    local n=math.min(8,#lists)
+    menu:SetSize(256,12+24*n)
+    for i,b in ipairs(choices) do
+      b:SetShown(i<=n)
+      if i<=n then
+        b.index=menu.offset+i
+        b:SetText((b.index==d.index and "|cff80ff80> |r" or "")..lists[b.index].name)
+      end
+    end
+  end
+  for i=1,8 do
+    choices[i]=uiButton(menu,6,-6-24*(i-1),244,"",function(b)
+      d.index=b.index
+      d.target:SetText(book().lists[d.index].name)
+      menu:Hide()
+      d.edit:SetFocus()
+    end)
+  end
+  menu:SetScript("OnMouseWheel",function(_,delta)
+    menu.offset=math.max(0,math.min(#book().lists-8,menu.offset-delta))
+    render()
   end)
+  d.target=uiButton(d,80,-48,256,"",function()
+    if menu:IsShown() then menu:Hide() return end
+    menu.offset=math.max(0,math.min(d.index-4,#book().lists-8))
+    render()
+    d.edit:ClearFocus()
+    menu:Show()
+  end)
+  menu:SetPoint("TOPLEFT",d.target,"BOTTOMLEFT",0,0)
+  local arrow=d.target:CreateTexture(nil,"OVERLAY")
+  arrow:SetTexture("Interface/ChatFrame/UI-ChatIcon-ScrollDown-Up")
+  arrow:SetSize(19,19)
+  arrow:SetPoint("RIGHT",-4,0)
   d.hint=uiText(d,20,-81,312,"GameFontHighlightSmall")
   local scroll=CreateFrame("ScrollFrame",nil,d,"UIPanelScrollFrameTemplate")
   scroll:SetPoint("TOPLEFT",22,-105)
@@ -236,12 +278,14 @@ local function editor()
   d.error:SetHeight(60)
   d.ok=uiButton(d,17,-294,150,"Save",function()
     local db=book()
+    d.listMenu:Hide()
     local list=db.lists[d.index]
     local token=d.token
     local raw=d.edit:GetText():match("^%s*(.-)%s*$")
     local function finish(amounts,err,unknown)
       if token~=d.token or not d:IsShown() then return end
       d.ok:Enable()
+      d.target:Enable()
       if err then
         d.error:SetText(err)
         if unknown then
@@ -258,6 +302,7 @@ local function editor()
     end
     if d.mode=="import" then
       d.ok:Disable()
+      d.target:Disable()
       d.error:SetText("Looking up items...")
       import(raw,finish)
     elseif d.mode=="new" or d.mode=="rename" then
@@ -317,7 +362,10 @@ local function prompt(mode,title,hint,value,id,recipe)
     widget:SetPoint("TOPLEFT",d,x,-y)
   end
   d:SetHeight(height)
+  d.listMenu:Hide()
+  d.listLabel:SetShown(choose)
   d.target:SetShown(choose)
+  d.target:Enable()
   d.hint:SetText(hint)
   place(d.hint,20,top)
   d.scroll:SetShown(paste)
