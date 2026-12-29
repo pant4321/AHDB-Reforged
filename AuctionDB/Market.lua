@@ -1,6 +1,6 @@
 -- Saved market browser. No auction queries.
 local _, A = ...
-local win, updateSidebar, closeDetail
+local win, updateSidebar, closeDetail, panel
 -- Keep names and ordering across opens. Prices stay in the authoritative history.
 local cache
 local function price(row)
@@ -19,7 +19,7 @@ local function describe(r)
     cache.pending[r.id]=r
   end
 end
-local modes={"Market","Sales","Professions"}
+local modes={"Market","Sales","Professions","Shopping List"}
 local columns={
   {{"Item","name"},{"Minimum","price"},{"Median","median"},{"Supply","qty"},{"Age","ts"}},
   {{"Item","name"},{"Net","net"},{"Fees","fee"},{"Sold","qty"},{"Seen","ts"}},
@@ -192,6 +192,16 @@ local function selectMode(f,mode,keep)
     b.caption:SetTextColor(1,i==mode and 1 or .82,i==mode and 1 or .25)
   end
 
+  for _,widget in ipairs(f.browseWidgets) do widget:SetShown(mode~=4) end
+  if f.shopping then f.shopping:Hide() end
+  if mode==4 then
+    f.search:ClearFocus()
+    f.shopping=f.shopping or A:BuildShopping(f,button,text,panel)
+    f.shopping:Show()
+    A:RefreshShopping()
+    return
+  end
+  f.hint:SetShown(f.search:GetText()=="")
   f.qualityBtn:SetShown(mode==1)
   if mode==1 then index(f)
   elseif mode==2 then f.items=A:MarketSales()
@@ -239,7 +249,7 @@ local function tile(f,x,y,w,h,fn)
   b:SetScript("OnClick",fn)
   return b
 end
-local function panel(f,x,y,w,h)
+panel=function(f,x,y,w,h)
   local box=CreateFrame("Frame",nil,f,"BackdropTemplate")
   box:SetSize(w,h)
   box:SetPoint("TOPLEFT",x,y)
@@ -372,7 +382,7 @@ local function build()
     hint:SetShown(b:GetText()=="")
     if user then filter(f,true) end
   end)
-  button(f,327,-35,26,"x",function() f.search:SetText("") filter(f,true) end)
+  local clear=button(f,327,-35,26,"x",function() f.search:SetText("") filter(f,true) end)
   f.qualityBtn=button(f,367,-35,136,"Quality",function(b) choose(f,"quality","Quality",b) end)
   f.headers={}
   local x=7
@@ -422,18 +432,26 @@ local function build()
       end
     end)
     b:SetScript("OnLeave",function(row) if GameTooltip:IsOwned(row) then GameTooltip:Hide() end end)
-    b:SetScript("OnClick",function(row)
+    b:RegisterForClicks("LeftButtonUp","RightButtonUp")
+    b:SetScript("OnClick",function(row,mouse)
       local r=row.item
-      if not r or not r.id then return end
+      if not r then return end
+      if mouse=="RightButton" and f.mode~=2 then
+        A:ShoppingPrompt(r.id,r.name,r.recipe)
+        return
+      end
+      if not r.id then return end
       local link=r.link or select(2,C_Item.GetItemInfo(r.id))
       if IsShiftKeyDown() and link then ChatEdit_InsertLink(link) else showDetail(f,r,link) end
     end)
     f.rows[i]=b
   end
-  local function page(delta) if f.detailID then return end f.page=f.page+delta paint(f) end
+  local function page(delta) if f.detailID or f.mode==4 then return end f.page=f.page+delta paint(f) end
   f.prev=button(f,195,-454,100,"Previous",function() page(-1) end)
   f.next=button(f,698,-454,100,"Next",function() page(1) end)
   f.pageText=text(f,411,-459,170,"GameFontNormal","CENTER")
+  f.hint=hint
+  f.browseWidgets={rail,results,f.search,hint,clear,f.qualityBtn,f.summary,f.prev,f.next,f.pageText}
   f:EnableMouseWheel(true)
   f:SetScript("OnMouseWheel",function(_,d) page(d>0 and -1 or 1) end)
   f:HookScript("OnHide",function() f.generation=f.generation+1 f.search:ClearFocus() end)
@@ -444,6 +462,11 @@ function A:ToggleMarket()
   if win:IsShown() then win:Hide() return end
   win:Show()
   selectMode(win,1)
+end
+function A:OpenShopping()
+  win=win or build()
+  win:Show()
+  selectMode(win,4)
 end
 SLASH_AHDBMARKET1="/ah"
 SlashCmdList.AHDBMARKET=function() A:ToggleMarket() end

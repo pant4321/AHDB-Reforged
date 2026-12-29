@@ -1,0 +1,395 @@
+-- Per-character targets. Never decrement a target when inventory changes.
+local _, A = ...
+local page, tracker, dialog
+local function book()
+  local char=AuctionDBForeverChar
+  char.shopping=char.shopping or {active=1,lists={{name="Shopping",items={}}}}
+  local db=char.shopping
+  return db,db.lists[db.active]
+end
+local function itemName(id)
+  return C_Item.GetItemInfo(id) or ("#"..id)
+end
+local function snapshot(list)
+  local rows,total,unknown={},0,false
+  for id,target in pairs(list.items) do
+    local owned=C_Item.GetItemCount(id,false,false,false) or 0
+    local needed=math.max(0,target-owned)
+    local p=A:LastPrice(id,A:PlayerHouse())
+    local cost=needed==0 and 0 or (p and p[2]>0 and p[2]*needed or nil)
+    if cost then total=total+cost else unknown=true end
+    rows[#rows+1]={id=id,name=itemName(id),owned=owned,target=target,needed=needed,cost=cost}
+  end
+  table.sort(rows,function(a,b)return a.name<b.name end)
+  return rows,(unknown and "Known cost  " or "Remaining  ")..A:Money(total)
+end
+local function search(id)
+  local ah=AuctionHouseFrame
+  if not A.ahOpen or not ah then return A:Print("Open the auction house to search.") end
+  local name=C_Item.GetItemInfo(id)
+  if not name then return A:Print("Item name is still loading.") end
+  local bar=ah.SearchBar
+  if not (bar and bar.SetSearchText and bar.StartSearch) then return A:Print("Auction search unavailable.") end
+  if ah.SetDisplayMode and AuctionHouseFrameDisplayMode then ah:SetDisplayMode(AuctionHouseFrameDisplayMode.Buy) end
+  if ah.GetCategoriesList then ah:GetCategoriesList():SetSelectedCategory(nil) end
+  bar:SetSearchText(name)
+  bar:StartSearch()
+  if page then page:GetParent():Hide() end
+end
+
+-- Only exact matches. Resolve all lines before applying the import.
+local function parse(raw)
+  local counts={}
+  for line in raw:gmatch("[^\r\n]+") do
+    line=line:match("^%s*(.-)%s*$")
+    if line~="" then
+      local n,name=line:match("^(%d+)%s+(.+)$")
+      if not n then n,name="1",line end
+      n=tonumber(n)
+      if n<1 or n>999999 then return nil,"Invalid quantity" end
+      name=name:lower()
+      counts[name]=(counts[name] or 0)+n
+    end
+  end
+  if not next(counts) then return nil,"Enter an item" end
+  return counts
+end
+local function add(list,amounts)
+  for id,qty in pairs(amounts) do list.items[id]=(list.items[id] or 0)+qty end
+end
+local function import(raw,done)
+  local counts,err=parse(raw)
+  if not counts then return done(nil,err) end
+  local batch,missing={},{}
+  local function take(id,name)
+    if not name then return end
+    local k=name:lower()
+    if counts[k] then
+      batch[id]=(batch[id] or 0)+counts[k]
+      counts[k]=nil
+    end
+  end
+  for name in pairs(counts) do
+    local id=tonumber(name:match("^#?(%d+)$")) or tonumber(name:match("|hitem:(%d+)"))
+    if id and id>0 and id<2147483648 then
+      take(id,name)
+    else
+      local actual,link=C_Item.GetItemInfo(name)
+      if actual and link and actual:lower()==name then
+        local key=tonumber(link:match("item:(%d+)"))
+        if key then take(key,name) end
+      end
+    end
+  end
+  if not next(counts) then return done(batch) end
+  -- One time-sliced pass for all uncached names, even on a long paste.
+  local ids,seen={},{}
+  local h=A:SavedHouse(A:PlayerHouse())
+  if h then
+    for _,source in ipairs({h.items,h.daily}) do
+      for id in pairs(source) do
+        if type(id)=="number" and not seen[id] then ids[#ids+1]=id seen[id]=true end
+      end
+    end
+  end
+  local i=1
+  local function step()
+    local stop=math.min(i+39,#ids)
+    while i<=stop and next(counts) do
+      local id=ids[i]
+      local name=C_Item.GetItemInfo(id)
+      if name then take(id,name) else missing[id]=true end
+      i=i+1
+    end
+    if not next(counts) then return done(batch) end
+    if i<=#ids then return C_Timer.After(0,step) end
+    local function finish()
+      for id in pairs(missing) do take(id,C_Item.GetItemInfo(id)) end
+      local unknown=next(counts)
+      if unknown then done(nil,"Unknown item: "..unknown) else done(batch) end
+    end
+    if next(missing) then A:LoadItems(missing,finish,3) else finish() end
+  end
+  step()
+end
+local function uiText(f,x,y,w,font,align)
+  local l=f:CreateFontString(nil,"OVERLAY",font or "GameFontHighlight")
+  l:SetPoint("TOPLEFT",x,y)
+  l:SetWidth(w)
+  l:SetJustifyH(align or "LEFT")
+  l:SetWordWrap(false)
+  return l
+end
+local function uiButton(f,x,y,w,title,action)
+  local b=CreateFrame("Button",nil,f,"UIPanelButtonTemplate")
+  b:SetSize(w,23)
+  b:SetPoint("TOPLEFT",x,y)
+  b:SetText(title)
+  b:SetScript("OnClick",action)
+  return b
+end
+local function box(name,w,h)
+  local f=CreateFrame("Frame",name,UIParent,"BackdropTemplate")
+  f:SetSize(w,h)
+  f:SetFrameStrata("DIALOG")
+  f:SetClampedToScreen(true)
+  f:SetBackdrop({bgFile="Interface/Buttons/WHITE8X8",edgeFile="Interface/DialogFrame/UI-DialogBox-Border",edgeSize=20,
+    insets={left=5,right=5,top=5,bottom=5}})
+  f:SetBackdropColor(.06,.045,.03,1)
+  f:EnableMouse(true)
+  f:Hide()
+  return f
+end
+local function editor()
+  local d=box("AHDBShoppingEditor",354,290)
+  d:SetPoint("CENTER")
+  d:SetFrameStrata("FULLSCREEN_DIALOG")
+  table.insert(UISpecialFrames,"AHDBShoppingEditor")
+  d.title=uiText(d,19,-20,316,"GameFontNormalLarge")
+  d.target=uiButton(d,18,-48,318,"",function()
+    local db=book()
+    d.index=d.index%#db.lists+1
+    d.target:SetText(db.lists[d.index].name)
+  end)
+  d.hint=uiText(d,20,-81,312,"GameFontHighlightSmall")
+  local scroll=CreateFrame("ScrollFrame",nil,d,"UIPanelScrollFrameTemplate")
+  scroll:SetPoint("TOPLEFT",22,-105)
+  scroll:SetSize(279,102)
+  local e=CreateFrame("EditBox",nil,scroll)
+  e:SetSize(276,102)
+  e:SetFontObject(ChatFontNormal)
+  e:SetAutoFocus(false)
+  e:SetMultiLine(true)
+  e:SetMaxLetters(4000)
+  e:SetScript("OnEscapePressed",function() d:Hide() end)
+  scroll:SetScrollChild(e)
+  d.edit=e
+  d.error=uiText(d,20,-218,315,"GameFontRedSmall")
+  d.ok=uiButton(d,17,-249,150,"Save",function()
+    local db=book()
+    local list=db.lists[d.index]
+    local token=d.token
+    local raw=e:GetText():match("^%s*(.-)%s*$")
+    local function finish(amounts,err)
+      if token~=d.token or not d:IsShown() then return end
+      d.ok:Enable()
+      if err then d.error:SetText(err) return end
+      if amounts then add(list,amounts) end
+      db.active=d.index
+      d:Hide()
+      if page then page.offset=0 page.start=math.max(0,db.active-13) end
+      A:RefreshShopping()
+      A:Print("Saved: %s",list.name)
+    end
+    if d.mode=="import" then
+      d.ok:Disable()
+      d.error:SetText("Looking up items...")
+      import(raw,finish)
+    elseif d.mode=="new" or d.mode=="rename" then
+      if raw=="" or #raw>36 or raw:find("[|%c]") then return finish(nil,"Use a short list name") end
+      for i,v in ipairs(db.lists) do
+        if v.name:lower()==raw:lower() and (d.mode=="new" or i~=d.index) then return finish(nil,"Name already used") end
+      end
+      if d.mode=="new" then
+        list={name=raw,items={}}
+        table.insert(db.lists,list)
+        d.index=#db.lists
+      else list.name=raw end
+      finish()
+    elseif d.mode=="delete" then
+      if #db.lists==1 then list.items={}
+      else table.remove(db.lists,d.index) d.index=1 list=db.lists[1] end
+      finish()
+    else
+      local qty=tonumber(raw)
+      if not raw:match("^%d+$") or qty>999999 or (qty==0 and d.mode~="edit") then
+        return finish(nil,"Invalid quantity")
+      end
+      if d.mode=="edit" then
+        list.items[d.id]=qty>0 and qty or nil
+        finish()
+      elseif d.recipe then
+        local amounts={}
+        for id,n in pairs(d.recipe.needs) do amounts[id]=qty*n end
+        finish(amounts)
+      else finish({[d.id]=qty}) end
+    end
+  end)
+  uiButton(d,184,-249,150,"Cancel",function() d:Hide() end)
+  d:SetScript("OnHide",function() d.token=nil e:ClearFocus() end)
+  return d
+end
+local function prompt(mode,title,hint,value,id,recipe)
+  dialog=dialog or editor()
+  local d=dialog
+  local db,list=book()
+  d.token,d.mode,d.index,d.id,d.recipe={},mode,db.active,id,recipe
+  d.title:SetText(title)
+  d.target:SetText(list.name)
+  d.target:SetEnabled(#db.lists>1 and (mode=="add" or mode=="import"))
+  d.hint:SetText(hint)
+  d.error:SetText("")
+  d.ok:Enable()
+  d.ok:SetText(mode=="delete" and "Confirm" or "Save")
+  d:Show()
+  d.edit:SetShown(mode~="delete")
+  d.edit:SetText(value or "")
+  if mode~="delete" then d.edit:SetFocus() d.edit:HighlightText() end
+end
+function A:ShoppingPrompt(id,name,recipe)
+  if recipe and (recipe.unknown>0 or not next(recipe.needs)) then return self:Print("Recipe materials incomplete.") end
+  if not recipe and not id then return end
+  prompt("add",name,recipe and "Crafts" or "Quantity to add","1",id,recipe)
+end
+
+local function buildTracker()
+  local t=box("AHDBShoppingTracker",276,255)
+  t:SetPoint("RIGHT",UIParent,"RIGHT",-32,0)
+  t:SetMovable(true)
+  t:RegisterForDrag("LeftButton")
+  t:SetScript("OnDragStart",t.StartMoving)
+  t:SetScript("OnDragStop",t.StopMovingOrSizing)
+  t.title=uiText(t,16,-17,207,"GameFontNormal")
+  uiButton(t,230,-11,30,"x",function() book().track=false t:Hide() end)
+  t.rows={}
+  for i=1,8 do
+    local b=CreateFrame("Button",nil,t)
+    b:SetSize(246,21)
+    b:SetPoint("TOPLEFT",14,-38-(i-1)*21)
+    b.name=uiText(b,3,-4,165,"GameFontHighlightSmall")
+    b.qty=uiText(b,169,-4,73,"GameFontHighlightSmall","RIGHT")
+    b:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight")
+    b:SetScript("OnClick",function() search(b.id) end)
+    t.rows[i]=b
+  end
+  t.total=uiText(t,16,-222,244,"GameFontNormalSmall")
+  t.offset=0
+  t:EnableMouseWheel(true)
+  t:SetScript("OnMouseWheel",function(_,delta)
+    t.offset=math.max(0,t.offset-delta)
+    A:RefreshShopping()
+  end)
+  return t
+end
+function A:BuildShopping(parent,button,text,panel)
+  local f=CreateFrame("Frame",nil,parent)
+  page=f
+  f:SetAllPoints()
+  f.offset,f.start=0,0
+  local rail=panel(f,13,-71,172,376)
+  local body=panel(f,187,-71,618,376)
+  f.new=button(f,77,-35,107,"New list",function() prompt("new","New list","Name") end)
+  f.paste=button(f,195,-35,100,"Add / paste",function() prompt("import","Add items","60 Mithril Bar   /   one item per line") end)
+  button(f,300,-35,85,"Rename",function() local _,l=book() prompt("rename","Rename","Name",l.name) end)
+  f.remove=button(f,390,-35,85,"Delete",function()
+    local db,l=book()
+    prompt("delete",#db.lists==1 and "Clear list?" or "Delete list?",l.name)
+  end)
+  f.track=button(f,669,-35,126,"Tracker",function()
+    local db=book()
+    db.track=not db.track
+    A:RefreshShopping()
+  end)
+  f.names={}
+  for i=1,13 do
+    local b=button(rail,8,-9-(i-1)*27,156,"",function(self)
+      book().active=self.index
+      f.offset=0
+      A:RefreshShopping()
+    end)
+    f.names[i]=b
+  end
+  rail:EnableMouseWheel(true)
+  rail:SetScript("OnMouseWheel",function(_,delta)
+    f.start=math.max(0,f.start-delta)
+    A:RefreshShopping()
+  end)
+  text(body,18,-14,200,"GameFontNormal"):SetText("Item")
+  text(body,233,-14,105,"GameFontNormal","RIGHT"):SetText("Owned / goal")
+  text(body,346,-14,72,"GameFontNormal","RIGHT"):SetText("Need")
+  text(body,424,-14,117,"GameFontNormal","RIGHT"):SetText("Est. cost")
+  f.rows={}
+  for i=1,12 do
+    local b=CreateFrame("Button",nil,body)
+    b:SetSize(547,27)
+    b:SetPoint("TOPLEFT",6,-34-(i-1)*27)
+    b:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight")
+    b.icon=b:CreateTexture(nil,"ARTWORK")
+    b.icon:SetSize(22,22)
+    b.icon:SetPoint("LEFT",4,0)
+    b.name=text(b,32,-6,196)
+    b.qty=text(b,230,-6,102,nil,"RIGHT")
+    b.need=text(b,339,-6,73,nil,"RIGHT")
+    b.cost=text(b,419,-6,116,"GameFontHighlightSmall","RIGHT")
+    b:SetScript("OnClick",function() search(b.r.id) end)
+    b.edit=button(body,556,-36-(i-1)*27,52,"Edit",function()
+      prompt("edit",b.r.name,"Target quantity (0 removes)",tostring(b.r.target),b.r.id)
+    end)
+    f.rows[i]=b
+  end
+  body:EnableMouseWheel(true)
+  body:SetScript("OnMouseWheel",function(_,delta)
+    f.offset=math.max(0,f.offset-delta)
+    A:RefreshShopping()
+  end)
+  f.total=text(f,205,-459,580,"GameFontNormal","RIGHT")
+  f.empty=text(body,32,-160,550,"GameFontNormal","CENTER")
+  return f
+end
+function A:RefreshShopping()
+  local db,list=book()
+  local show=db.track and self.ahOpen
+  if not show and tracker then tracker:Hide() end
+  if not show and not (page and page:IsVisible()) then return end
+  local rows,total=snapshot(list)
+  if page and page:IsVisible() then
+    local f=page
+    f.start=math.min(f.start,math.max(0,#db.lists-13))
+    for i,b in ipairs(f.names) do
+      b.index=i+f.start
+      local l=db.lists[b.index]
+      b:SetShown(l~=nil)
+      if l then b:SetText(l.name) b:SetEnabled(b.index~=db.active) end
+    end
+    f.track:SetText(db.track and "Tracker on" or "Tracker off")
+    f.remove:SetText(#db.lists==1 and "Clear" or "Delete")
+    f.total:SetText(total)
+    f.empty:SetText(#rows==0 and "Add items or paste a list" or "")
+    f.offset=math.min(f.offset,math.max(0,#rows-12))
+    for i,b in ipairs(f.rows) do
+      local r=rows[f.offset+i]
+      b.r=r
+      b:SetShown(r~=nil)
+      b.edit:SetShown(r~=nil)
+      if r then
+        b.icon:SetTexture(C_Item.GetItemIconByID(r.id) or 134400)
+        b.name:SetText(r.name)
+        b.qty:SetText(r.owned.." / "..r.target)
+        b.need:SetText(r.needed==0 and "|cff44ff44Done|r" or r.needed)
+        b.cost:SetText(r.cost==0 and "-" or r.cost and self:Money(r.cost) or "?")
+      end
+    end
+  end
+  if show then
+    tracker=tracker or buildTracker()
+    local t=tracker
+    t:Show()
+    if t.list~=list then t.offset=0 t.list=list end
+    t.title:SetText(list.name)
+    t.total:SetText(total)
+    t.offset=math.min(t.offset,math.max(0,#rows-8))
+    for i,b in ipairs(t.rows) do
+      local r=rows[t.offset+i]
+      b:SetShown(r~=nil)
+      if r then
+        b.id=r.id
+        b.name:SetText(r.name)
+        b.qty:SetText((r.needed==0 and "|cff44ff44" or "|cffffffff")..r.owned.."/"..r.target.."|r")
+      end
+    end
+  end
+end
+local function refresh() A:RefreshShopping() end
+A:On("BAG_UPDATE_DELAYED",refresh)
+for _,event in ipairs({"AH_SHOW","AH_CLOSED","SCAN_DATA","SCAN_TOTALS"}) do A:Listen(event,refresh) end
+A:AddCommand("shopping",function() A:OpenShopping() end,"shopping - shopping lists")

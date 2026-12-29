@@ -102,11 +102,24 @@ local function newPanel()
   f.body=CreateFrame("Frame",nil,f)
   f.body:SetSize(492,340)
   local function row(y,font)
-    return {label(22,y,195,font,nil,f.body),label(220,y,120,font,"RIGHT",f.body),label(344,y,124,font,"RIGHT",f.body)}
+    return {label(30,y,187,font,nil,f.body),label(220,y,120,font,"RIGHT",f.body),label(344,y,124,font,"RIGHT",f.body)}
   end
   f.head=row(-72,"GameFontNormal")
   f.rows={}
   for i=1,11 do f.rows[i]=row(-76-22*i) end
+  f.add={}
+  for i=1,11 do
+    local index=i
+    local b=CreateFrame("Button",nil,f.body,"UIPanelButtonTemplate")
+    b:SetSize(20,20)
+    b:SetPoint("TOPLEFT",6,-72-22*i)
+    b:SetText("+")
+    b:SetScript("OnClick",function()
+      local r=f.data[(f.page-1)*11+index]
+      if r and r.recipe then A:ShoppingPrompt(nil,r.name,r.recipe) end
+    end)
+    f.add[i]=b
+  end
   f.pageText=label(165,-359,160,"GameFontNormal","CENTER")
   local function nav(text,x,delta)
     local b=CreateFrame("Button",nil,f,"UIPanelButtonTemplate")
@@ -123,6 +136,7 @@ local function newPanel()
     self.page=math.max(1,math.min(self.page,pages))
     for i,cells in ipairs(self.rows) do
       local r=self.data[(self.page-1)*11+i]
+      self.add[i]:SetShown(r and r.recipe~=nil or false)
       for j,l in ipairs(cells) do l:SetText(r and r[j] or "") end
     end
     self.prev:SetEnabled(self.page>1)
@@ -187,7 +201,7 @@ function A:MarketRecipes()
   for id,spec in pairs(AuctionDBForeverChar.craftBook or {}) do
     local c=estimate(id,spec)
     if c then
-      rows[#rows+1]={name=spec.name,id=spec.output, tier=spec.relativeDifficulty,
+      rows[#rows+1]={name=spec.name,id=spec.output,recipe=spec, tier=spec.relativeDifficulty,
         color=difficulty(spec),price=c.total,missing=c.missing}
     end
   end
@@ -213,7 +227,7 @@ local function crafts()
         local minimum=point and point[2]
         rows[#rows+1]={difficulty(info).."  "..info.name, c.total and A:Money(c.total) or "Incomplete",
           minimum and minimum>0 and A:Money(minimum) or "-",
-          tier=d, price=c.total or math.huge}
+          recipe=materials(id),name=info.name,tier=d, price=c.total or math.huge}
       end
     end
   end
