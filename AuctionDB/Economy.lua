@@ -204,8 +204,15 @@ local function crafts()
     if d and d>=0 and d<3 then
       local c=estimate(id)
       if c then
+        local output=c.output
+        if not output or output==0 then
+          local link=T.GetRecipeItemLink and T.GetRecipeItemLink(id)
+          output=link and tonumber(link:match("item:(%d+)"))
+        end
+        local point=output and A:LastPrice(output,A:PlayerHouse())
+        local minimum=point and point[2]
         rows[#rows+1]={difficulty(info).."  "..info.name, c.total and A:Money(c.total) or "Incomplete",
-          c.missing and (c.missing==0 and "In bags" or A:Money(c.missing)) or "Unknown",
+          minimum and minimum>0 and A:Money(minimum) or "-",
           tier=d, price=c.total or math.huge}
       end
     end
@@ -217,7 +224,7 @@ local function crafts()
   end)
   display("craft","Profession leveling", #rows==0 and "No learned skill-up recipes with material data." or
     "",
-    {"Recipe","All materials","Missing"},rows)
+    {"Recipe","Cost","Min price"},rows)
 end
 A:AddCommand("craft",crafts,"craft - compare skill-up recipes in the open profession")
 
