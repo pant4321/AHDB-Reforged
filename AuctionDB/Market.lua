@@ -181,7 +181,13 @@ local function selectMode(f,mode,keep)
   end
   for i,b in ipairs(f.tabs) do
     b:SetEnabled(i~=mode)
-    b.fill:SetColorTexture(.28,.19,.08,i==mode and 1 or .14)
+    if i==mode then
+      b.fill:SetColorTexture(.32,.17,.045,1)
+      b:SetBackdropBorderColor(1,.81,.34,1)
+    else
+      b.fill:SetColorTexture(.09,.065,.04,1)
+      b:SetBackdropBorderColor(.77,.63,.4,1)
+    end
     b.caption:SetTextColor(1,i==mode and 1 or .82,i==mode and 1 or .25)
   end
 
@@ -295,6 +301,7 @@ local function build()
   for i,title in ipairs(modes) do
     local mode=i
     local b=tile(f,18+(i-1)*105,-488,104,29,function() selectMode(f,mode) end)
+    b.caption:SetFontObject(GameFontNormal)
     b.caption:SetText(title)
     f.tabs[i]=b
   end
