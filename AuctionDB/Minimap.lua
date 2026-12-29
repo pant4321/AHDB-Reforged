@@ -12,7 +12,7 @@ end
 
 local function tooltip(b)
   GameTooltip:SetOwner(b, "ANCHOR_LEFT")
-  GameTooltip:SetText("AHDB " .. ADB.version)
+  GameTooltip:SetText("AHDB Reforged " .. ADB.version)
   local text = ADB:ScanStatusText()
   GameTooltip:AddLine(text:sub(1, 1):upper() .. text:sub(2), 1, 1, 1)
   GameTooltip:AddLine("Left-click: Market", 0.6, 0.9, 1)

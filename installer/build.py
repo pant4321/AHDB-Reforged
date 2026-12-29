@@ -3,7 +3,7 @@ import os, pathlib, subprocess, tempfile, zipfile
 here = pathlib.Path(__file__).resolve().parent
 root = here.parent
 csc = pathlib.Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-out = root / "AuctionDB-Forever.exe"
+out = root / "AHDB-Reforged.exe"
 rev = subprocess.check_output(["git","rev-parse","--short","HEAD"], cwd=root, text=True).strip()
 with tempfile.TemporaryDirectory() as temp:
     payload = pathlib.Path(temp) / "payload.zip"
@@ -14,7 +14,6 @@ with tempfile.TemporaryDirectory() as temp:
                 z.write(f,f.name)
             elif f.suffix == ".toc":
                 toc = f.read_text().replace("@project-version@", "2.8.4-pant4321."+rev)
-                toc = toc.replace("mooreatv/AuctionDB/releases","pant4321/AuctionDB/releases")
                 z.writestr(f.name,"\n".join(line for line in toc.splitlines()
                     if not line.startswith(("## X-Curse-","## X-WoWI-","## X-Wago-")))+"\n")
         for name in ("LICENSE","README.md"):

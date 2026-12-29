@@ -60,11 +60,11 @@ end
 local function build()
   local panel = CreateFrame("Frame")
   panel:Hide() -- new frames start shown: OnShow (values refresh) wouldn't fire the first time Settings shows it
-  panel.name = "AHDB"
+  panel.name = "AHDB Reforged"
   panel:SetScript("OnShow", Refresh)
   local t = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalHuge")
   t:SetPoint("TOPLEFT", 16, -16)
-  t:SetText("Auction House DataBase (" .. ADB.version .. ")")
+  t:SetText("AHDB Reforged (" .. ADB.version .. ")")
   local sub = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
   sub:SetPoint("TOPLEFT", t, "BOTTOMLEFT", 0, -8)
   sub:SetText("All commands: |cFF99E5FF/ahdb help|r")

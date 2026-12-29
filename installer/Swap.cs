@@ -8,7 +8,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 internal static class Swap {
-    const string Title = "AuctionDB Forever";
+    const string Title = "AHDB Reforged";
     static string Join(params string[] parts) { return Path.Combine(parts); }
     static bool Valid(string root) {
         return String.Equals(Path.GetFileName(root), "_forever_", StringComparison.OrdinalIgnoreCase)
@@ -130,11 +130,11 @@ internal static class Swap {
             bool updated=Install(root);
             string message;
             if (running) {
-                message="AuctionDB " + (updated ? "updated" : "installed") + ". Run /reload in WoW and type /ah." +
+                message=Title + " " + (updated ? "updated" : "installed") + ". Run /reload in WoW and type /ah." +
                     (updated ? "\n\n(If you don't see the update after /reload, restart WoW.)"
                              : "\n\n(If WoW doesn't detect the new addon after /reload, restart WoW once.)");
             } else {
-                message="AuctionDB " + (updated ? "updated" : "installed") + ". Open WoW and type /ah.";
+                message=Title + " " + (updated ? "updated" : "installed") + ". Open WoW and type /ah.";
             }
             MessageBox.Show(message,Title);
         } catch(Exception e) { MessageBox.Show(e.Message,Title,MessageBoxButtons.OK,MessageBoxIcon.Error); }

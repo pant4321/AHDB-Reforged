@@ -384,9 +384,9 @@ local function build()
   f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart",f.StartMoving)
   f:SetScript("OnDragStop",f.StopMovingOrSizing)
-  if f.SetTitle then f:SetTitle("Auction House Database")
-  elseif f.TitleText then f.TitleText:SetText("Auction House Database")
-  else text(f,194,-6,430,"GameFontNormal","CENTER"):SetText("Auction House Database") end
+  if f.SetTitle then f:SetTitle("AHDB Reforged")
+  elseif f.TitleText then f.TitleText:SetText("AHDB Reforged")
+  else text(f,194,-6,430,"GameFontNormal","CENTER"):SetText("AHDB Reforged") end
   local icon="Interface/Icons/INV_Misc_Coin_01"
   if f.SetPortraitToAsset then f:SetPortraitToAsset(icon)
   elseif f.portrait then f.portrait:SetTexture(icon) end

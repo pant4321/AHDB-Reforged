@@ -1,5 +1,5 @@
 $ErrorActionPreference="Stop"
-$exe=Join-Path (Split-Path $PSScriptRoot) "AuctionDB-Forever.exe"
+$exe=Join-Path (Split-Path $PSScriptRoot) "AHDB-Reforged.exe"
 $type=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($exe)).GetType('Swap')
 $method=$type.GetMethod('Install',[Reflection.BindingFlags]'NonPublic,Static')
 $root=Join-Path ([IO.Path]::GetTempPath()) ("AHDBTest-"+[guid]::NewGuid().ToString("N")+"\_forever_")

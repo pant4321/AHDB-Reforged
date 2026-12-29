@@ -1,11 +1,11 @@
-# Auction House DataBase (AHDB) - WoW Forever edition
+# AHDB Reforged
 
-## pant4321 fork
+Auction history, profession costs, sales and shopping lists for WoW Forever. Open the market with `/ah` or the minimap button.
 
 Based on [MooreaTV's AuctionDB](https://github.com/mooreatv/AuctionDB) v2.8.4.
 ### Windows installer
 
-Run `AuctionDB-Forever.exe` (works while WoW Forever is open or closed). If prompted, select the game's `_forever_` directory. The installer replaces only `Interface/AddOns/AuctionDB` and leaves saved variables in `WTF` untouched. If WoW is running, run `/reload` afterward (if it was a fresh install and `/ah` doesn't appear, restart WoW once). If an addon manager manages AuctionDB, disable automatic updates for that entry.
+Run `AHDB-Reforged.exe` (works while WoW Forever is open or closed). If prompted, select the game's `_forever_` directory. The installer replaces only `Interface/AddOns/AuctionDB` and leaves saved variables in `WTF` untouched. If WoW is running, run `/reload` afterward (if it was a fresh install and `/ah` doesn't appear, restart WoW once). If an addon manager manages AuctionDB, disable automatic updates for that entry.
 
 Build locally on Windows with `python installer/build.py` and test with `./installer/test.ps1`. The installer bundles the addon and does not download code.
 

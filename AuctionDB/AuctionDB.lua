@@ -7,15 +7,15 @@
    list something for less than a vendor pays.
 
    Get this addon binary release using curse/twitch client or on wowinterface
-   The source of the addon resides on https://github.com/mooreatv/AuctionDB
+   The source of the addon resides on https://github.com/pant4321/AHDB-Reforged
 
-   Releases detail/changes are on https://github.com/mooreatv/AuctionDB/releases
+   Releases detail/changes are on https://github.com/pant4321/AHDB-Reforged/releases
    ]] --
 -- AHDB for WoW Forever (single addon, no libraries; includes the BetterVendorPrice tooltip).
 local addonName, ADB = ...
 _G.AuctionDB = ADB
 
-ADB.prefix = "|cFF99E5FFAHDB:|r "
+ADB.prefix = "|cFF99E5FFAHDB Reforged:|r "
 ADB.logName, ADB.slash = "AHDB", "/ahdb" -- for Bug.lua
 -- the packager substitutes the toc's version with the release tag; a source checkout still has the placeholder
 ADB.version = C_AddOns.GetAddOnMetadata(addonName, "Version") or "?"
@@ -129,7 +129,7 @@ ADB:On("PLAYER_LOGIN", function(self)
     self:Print(
       "|cFFFF4040the saved data didn't load|r (Logs\\FrameXML.log says why): before you log out or /reload, " ..
         "copy WTF\\Account\\<account>\\SavedVariables\\AuctionDB.lua somewhere safe, the next save replaces " ..
-        "it, then please report it on https://github.com/mooreatv/AuctionDB/issues")
+        "it, then please report it on https://github.com/pant4321/AHDB-Reforged/issues")
   end
   self:Fire("LOGIN")
 end)
