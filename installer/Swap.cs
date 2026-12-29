@@ -68,7 +68,7 @@ internal static class Swap {
         }
         return false;
     }
-    internal static string Install(string root) {
+    internal static bool Install(string root) {
         root = Path.GetFullPath(root).TrimEnd('\\');
         if (!Valid(root)) throw new IOException("Select the _forever_ folder containing Wow.exe and Interface\\AddOns.");
         string parent=Join(root,"Interface"), addons=Join(parent,"AddOns"), dest=Join(addons,"AuctionDB");
@@ -78,35 +78,23 @@ internal static class Swap {
             CheckFolder(dest);
             if (!File.Exists(Join(dest,"AuctionDB.toc"))) throw new IOException("Unrecognized AuctionDB folder. No changes made.");
         }
-        string store=Join(parent,"AuctionDB Backups");
-        Directory.CreateDirectory(store);
-        CheckFolder(store);
-        string stamp=DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,8);
-        string stage=Join(store,"Staging-"+stamp), backup=Join(store,"AuctionDB-"+stamp);
+        string stage=Join(Path.GetTempPath(),"AuctionDB-Staging-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stage);
-        using(var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
-        using(var zip=new ZipArchive(data,ZipArchiveMode.Read)) {
-            foreach(var entry in zip.Entries) {
-                if (entry.Name!=entry.FullName || entry.Name.Length==0 || entry.Name.Contains(":"))
-                    throw new IOException("Unexpected package layout.");
-                using(var output=new FileStream(Join(stage,entry.Name),FileMode.CreateNew))
-                using(var input=entry.Open()) input.CopyTo(output);
+        try {
+            using(var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
+            using(var zip=new ZipArchive(data,ZipArchiveMode.Read)) {
+                foreach(var entry in zip.Entries) {
+                    if (entry.Name!=entry.FullName || entry.Name.Length==0 || entry.Name.Contains(":"))
+                        throw new IOException("Unexpected package layout.");
+                    using(var output=new FileStream(Join(stage,entry.Name),FileMode.CreateNew))
+                    using(var input=entry.Open()) input.CopyTo(output);
+                }
             }
-        }
-        var toc=Join(stage,"AuctionDB.toc");
-        foreach(var line in File.ReadAllLines(toc))
-            if (line.EndsWith(".lua") && new FileInfo(Join(stage,line)).Length==0)
-                throw new IOException("Incomplete package.");
-        bool swapped = false;
-        if (existing) {
-            bool moved = false;
-            try {
-                Directory.Move(dest, backup);
-                moved = true;
-            } catch (Exception ex) {
-                if (!(ex is IOException || ex is UnauthorizedAccessException)) throw;
-                // Folder handle may be held open while WoW is running: back up and update files in place.
-                CopyDirectory(dest, backup);
+            var toc=Join(stage,"AuctionDB.toc");
+            foreach(var line in File.ReadAllLines(toc))
+                if (line.EndsWith(".lua") && new FileInfo(Join(stage,line)).Length==0)
+                    throw new IOException("Incomplete package.");
+            if (existing) {
                 var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var file in Directory.GetFiles(stage)) keep.Add(Path.GetFileName(file));
                 CopyDirectory(stage, dest);
@@ -115,20 +103,14 @@ internal static class Swap {
                         try { File.Delete(file); } catch (Exception) { }
                     }
                 }
-                try { Directory.Delete(stage, true); } catch (Exception) { }
-                swapped = true;
+            } else {
+                Directory.CreateDirectory(dest);
+                CopyDirectory(stage, dest);
             }
-            if (moved) {
-                try { Directory.Move(stage, dest); swapped = true; }
-                catch {
-                    try { Directory.Move(backup, dest); }
-                    catch { throw new IOException("Restore the original folder from\n"+backup); }
-                    throw;
-                }
-            }
+        } finally {
+            try { Directory.Delete(stage, true); } catch (Exception) { }
         }
-        if (!swapped) Directory.Move(stage, dest);
-        return existing ? backup : null;
+        return existing;
     }
     [STAThread]
     static void Main() {
@@ -145,16 +127,16 @@ internal static class Swap {
                 }
             }
             bool running=IsWowRunning(root);
-            string backup=Install(root);
+            bool updated=Install(root);
             string message;
             if (running) {
-                message="AuctionDB " + (backup==null ? "installed" : "updated") + ". Run /reload in WoW and type /ah." +
-                    (backup==null ? "\n\n(If WoW doesn't detect the new addon after /reload, restart WoW once.)"
-                                  : "\n\n(If you don't see the update after /reload, restart WoW.)");
+                message="AuctionDB " + (updated ? "updated" : "installed") + ". Run /reload in WoW and type /ah." +
+                    (updated ? "\n\n(If you don't see the update after /reload, restart WoW.)"
+                             : "\n\n(If WoW doesn't detect the new addon after /reload, restart WoW once.)");
             } else {
-                message="AuctionDB installed. Open WoW and type /ah.";
+                message="AuctionDB " + (updated ? "updated" : "installed") + ". Open WoW and type /ah.";
             }
-            MessageBox.Show(message + (backup==null ? "" : "\n\nPrevious version saved in\n"+backup),Title);
+            MessageBox.Show(message,Title);
         } catch(Exception e) { MessageBox.Show(e.Message,Title,MessageBoxButtons.OK,MessageBoxIcon.Error); }
     }
 }

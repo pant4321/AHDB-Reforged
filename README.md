@@ -5,9 +5,7 @@
 Based on [MooreaTV's AuctionDB](https://github.com/mooreatv/AuctionDB) v2.8.4.
 ### Windows installer
 
-Close WoW Forever, then run `AuctionDB-Forever.exe`. If prompted, select the game's `_forever_` directory. The installer replaces only `Interface/AddOns/AuctionDB`. Previous copies are moved into `Interface/AuctionDB Backups`. Saved variables stay in `WTF`. If an addon manager manages AuctionDB, disable automatic updates for that entry.
-
-To restore, close WoW, move the current AuctionDB folder out of AddOns, then copy your backup into AddOns and rename it AuctionDB.
+Run `AuctionDB-Forever.exe` (works while WoW Forever is open or closed). If prompted, select the game's `_forever_` directory. The installer replaces only `Interface/AddOns/AuctionDB` and leaves saved variables in `WTF` untouched. If WoW is running, run `/reload` afterward (if it was a fresh install and `/ah` doesn't appear, restart WoW once). If an addon manager manages AuctionDB, disable automatic updates for that entry.
 
 Build locally on Windows with `python installer/build.py` and test with `./installer/test.ps1`. The installer bundles the addon and does not download code.
 
@@ -15,12 +13,12 @@ Build locally on Windows with `python installer/build.py` and test with `./insta
 
 Copy the inner `AuctionDB` folder into `Interface/AddOns`. This replaces the original addon and uses its saved data.
 
-- **Market** — Type `/ah` or left-click the minimap button to browse saved faction prices, sales and recipes anywhere.
-- **Shopping** — Open `/ahdb shopping` or the Shopping List tab in `/ah`. Paste one item per line, for example `60 Mithril Bar`. Right-click a learned recipe in the in-game profession window to enter a craft count. Right-click a Market item or Professions recipe to add it, or use **+** in the leveling window. Choose a destination from the List dropdown. Edit a target to zero to remove it.
-- **Tracker** — Choose **Always**, **AH only**, or **Off** on the Shopping List tab. Click a row to search. Purchases remain manual. Cost estimates use saved faction prices and exclude unpriced materials.
-- **Sales** — Open your mailbox to record completed sale invoices. Use `/ahdb sales` for character history.
-- **Professions** — Open each profession to cache skill-up recipes. Hover a recipe for material costs or use `/ahdb craft` to compare recipes at saved AH minimums.
-- **Scanning** — Use `/ahdb progress` to check status and `/ahdb totals` to retry corrections within 15 minutes of a full scan. Use `/ahdb partial` to inspect incomplete observations separately.
+- **Market** â€” Type `/ah` or left-click the minimap button to browse saved faction prices, sales and recipes anywhere.
+- **Shopping** â€” Open `/ahdb shopping` or the Shopping List tab in `/ah`. Paste one item per line, for example `60 Mithril Bar`. Right-click a learned recipe in the in-game profession window to enter a craft count. Right-click a Market item or Professions recipe to add it, or use **+** in the leveling window. Choose a destination from the List dropdown. Edit a target to zero to remove it.
+- **Tracker** â€” Choose **Always**, **AH only**, or **Off** on the Shopping List tab. Click a row to search. Purchases remain manual. Cost estimates use saved faction prices and exclude unpriced materials.
+- **Sales** â€” Open your mailbox to record completed sale invoices. Use `/ahdb sales` for character history.
+- **Professions** â€” Open each profession to cache skill-up recipes. Hover a recipe for material costs or use `/ahdb craft` to compare recipes at saved AH minimums.
+- **Scanning** â€” Use `/ahdb progress` to check status and `/ahdb totals` to retry corrections within 15 minutes of a full scan. Use `/ahdb partial` to inspect incomplete observations separately.
 
 The following upstream documentation describes the original addon. For this fork, left-clicking the minimap button opens the market.
 
