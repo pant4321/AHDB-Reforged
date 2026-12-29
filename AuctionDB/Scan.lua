@@ -545,6 +545,24 @@ local function yieldAH(replaced)
   end
 end
 
+local function isPaused(job) return job and (job.userPaused or job.sellPaused) end
+
+local function sellVisible()
+  local ah = AuctionHouseFrame
+  if not ah then return false end
+  local a, b = ah.ItemSellFrame, ah.CommoditiesSellFrame
+  return (a and a:IsVisible()) or (b and b:IsVisible()) or false
+end
+
+local function endPauseTime(job)
+  if job.pausedAt then
+    job.pausedTotal = (job.pausedTotal or 0) + math.max(0, GetTime() - job.pausedAt)
+    job.pausedAt = nil
+  end
+  job.resumeAt = nil
+  job.nextPage = math.max(job.nextPage, GetTime())
+end
+
 local function saleCompleted()
   answered()
   if browse and browse.userPaused then
@@ -554,26 +572,42 @@ end
 
 function ADB:PauseTotals()
   if not browse or browse.userPaused then return end
+  browse.sellIgnored = nil
   browse.userPaused = true
-  browse.pausedAt = GetTime()
+  browse.pausedAt = browse.pausedAt or GetTime()
   browse.resumeAt = nil
   self:Fire("SCAN_STATE")
 end
 
 function ADB:ResumeTotals()
-  if not browse or not browse.userPaused then return end
-  if browse.pausedAt then
-    browse.pausedTotal = (browse.pausedTotal or 0) + math.max(0, GetTime() - browse.pausedAt)
-  end
+  if not browse or not isPaused(browse) then return end
   browse.userPaused = false
-  browse.pausedAt = nil
-  browse.resumeAt = nil
-  browse.nextPage = math.max(browse.nextPage, GetTime())
+  browse.sellPaused = false
+  browse.sellIgnored = sellVisible()
+  endPauseTime(browse)
   self:Fire("SCAN_STATE")
 end
 
+local function onSellShow()
+  if not browse or browse.sellIgnored or browse.sellPaused then return end
+  browse.sellPaused = true
+  browse.pausedAt = browse.pausedAt or GetTime()
+  ADB:Fire("SCAN_STATE")
+end
+
+local function onSellHide()
+  C_Timer.After(1, function()
+    if not browse or sellVisible() then return end
+    browse.sellIgnored = nil
+    if not browse.sellPaused then return end
+    browse.sellPaused = false
+    if not browse.userPaused then endPauseTime(browse) end
+    ADB:Fire("SCAN_STATE")
+  end)
+end
+
 local function busy()
-  if browse and browse.userPaused then return "Paused" end
+  if isPaused(browse) then return "Paused" end
   if ADB.ahBusy then return "AH busy" end
   if GetTime() < queued then return "Throttled" end
   if GetTime() < pendingUntil then return "AH request" end
@@ -615,16 +649,24 @@ function ADB:BrowseTotals(e)
   self.scanState = "totals"
   self:Fire("SCAN_STATE")
   local job = {e = e, house = self.house, start = GetTime(), pausedTotal = 0, tries = 0, pages = 0, nextPage = GetTime()}
+  if sellVisible() then
+    job.sellPaused = true
+    job.pausedAt = GetTime()
+  end
   browse = job
   local function watch()
     if browse ~= job then return end
     local now = GetTime()
     if job.userPaused and job.resumeAt and now >= job.resumeAt then
-      self:ResumeTotals()
+      job.userPaused = false
+      job.resumeAt = nil
+      if not job.sellPaused then endPauseTime(job) end
+      self:Fire("SCAN_STATE")
     end
-    local pausedNow = job.userPaused and job.pausedAt and math.max(0, now - job.pausedAt) or 0
+    local paused = isPaused(job)
+    local pausedNow = paused and job.pausedAt and math.max(0, now - job.pausedAt) or 0
     if now - job.start - (job.pausedTotal or 0) - pausedNow >= 900 then return browseEnd(self, "scan expired") end
-    if job.userPaused then
+    if paused then
       if browse == job then C_Timer.After(0.1, watch) end
       return
     end
@@ -936,6 +978,16 @@ end
 
 -- "AHDB Scan" button above the AH frame, with the time left before the next scan.
 ADB:Listen("AH_SHOW", function(self)
+  if not self.sellPauseHooked and AuctionHouseFrame then
+    self.sellPauseHooked = true
+    for _, key in ipairs({"ItemSellFrame", "CommoditiesSellFrame"}) do
+      local f = AuctionHouseFrame[key]
+      if f and f.HookScript then
+        f:HookScript("OnShow", onSellShow)
+        f:HookScript("OnHide", onSellHide)
+      end
+    end
+  end
   if self.scanButton then return end
   local b = CreateFrame("Button", nil, AuctionHouseFrame, "UIPanelButtonTemplate")
   b:SetSize(110, 22)
@@ -981,7 +1033,7 @@ ADB:Listen("AH_SHOW", function(self)
   pauseBtn:SetSize(64, 22)
   pauseBtn:SetPoint("RIGHT", bar, "LEFT", -4, 0)
   pauseBtn:SetScript("OnClick", function()
-    if browse and browse.userPaused then
+    if isPaused(browse) then
       self:ResumeTotals()
     else
       self:PauseTotals()
@@ -990,10 +1042,11 @@ ADB:Listen("AH_SHOW", function(self)
   pauseBtn:SetScript("OnEnter", function()
     GameTooltip:SetOwner(pauseBtn, "ANCHOR_LEFT")
     GameTooltip:SetText("AuctionDB")
-    if browse and browse.userPaused then
-      GameTooltip:AddLine("Resume scanning (also resumes automatically after posting)", 1, 1, 1, true)
+    if isPaused(browse) then
+      GameTooltip:AddLine(browse.sellPaused and "Paused automatically on the Sell tab. Click to resume now." or
+        "Resume scanning (also resumes automatically after posting)", 1, 1, 1, true)
     else
-      GameTooltip:AddLine("Pause scan to post or buy items without throttling", 1, 1, 1, true)
+      GameTooltip:AddLine("Pause scan to post or buy items (pauses automatically on the Sell tab)", 1, 1, 1, true)
     end
     GameTooltip:Show()
   end)
@@ -1023,7 +1076,7 @@ ADB:Listen("AH_SHOW", function(self)
     if moving then glow:Show() else glow:Hide() end
     b:SetEnabled(enabled)
     if browse then
-      pauseBtn:SetText(browse.userPaused and "Resume" or "Pause")
+      pauseBtn:SetText(isPaused(browse) and "Resume" or "Pause")
       pauseBtn:Show()
     else
       if GameTooltip:IsOwned(pauseBtn) then GameTooltip:Hide() end
@@ -1033,7 +1086,7 @@ ADB:Listen("AH_SHOW", function(self)
       b:SetAlpha(0)
       bar:SetValue(fraction or 0)
       if browse then
-        label:SetText(browse.userPaused and "Paused" or (reason and "Paused" or "Updating prices..."))
+        label:SetText(isPaused(browse) and "Paused" or (reason and "Paused" or "Updating prices..."))
       elseif self.scanState == "saving_browse" or self.scanState == "saving_totals" then
         label:SetText("Saving prices...")
       elseif fraction then
