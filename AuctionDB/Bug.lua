@@ -91,7 +91,7 @@ local function build()
 end
 
 -- Only explicit metrics belong in the report. Never include free-form log lines.
-function A:Diagnostics()
+function A:Diagnostics(compact)
   local p,b,r=self.sv.lastPerformance,self.sv.lastBrowse,self.sv.scanRequest
   local lines={"AHDB Reforged "..self.version.."  /  "..self.db.logLevel,
     "Last save: "..self:StorageSummary(),
@@ -102,6 +102,22 @@ function A:Diagnostics()
   if g then
     lines[#lines+1]=("Guild this session: %.1f KiB sent, %.1f KiB received"):format(g.sent/1024,g.received/1024)
     if g.last then lines[#lines+1]=g.last end
+    if not compact then
+      local function rate(key)
+        local elapsed=g[key.."Seconds"] or 0
+        return elapsed>0 and ("%.2f"):format(g[key.."Intervals"]/elapsed) or "-"
+      end
+      local function add(fmt,...) lines[#lines+1]=fmt:format(...) end
+      add("Guild packets: %d out (%s/s), %d in (%s/s)",g.tx,rate("tx"),g.rx,rate("rx"))
+      add("Send queue: %.1fs total, %.2fs peak, %d failed",g.queue,g.peak,g.failed)
+      add("Pacing: %d instance packets, ~%ds receiving paused",g.slow,g.paused)
+      add("Recovery: %d repeat requests, %d resends, %d duplicates",g.retries,g.repeated,g.duplicates)
+      add("Transfers: %d stopped, %d rejected",g.stopped,g.rejected)
+      if g.reason then add("Last interruption: %s",g.reason) end
+      if g.throttles>0 then add("Direct send throttles: %d",g.throttles) end
+      add("Last encode: %.2fs, decode: %.2fs",g.encode or 0,g.decode or 0)
+      if self.GuildProgress then add("Guild sync: %s",self:GuildProgress()) end
+    end
   end
   return table.concat(lines,"\n")
 end

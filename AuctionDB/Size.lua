@@ -157,6 +157,7 @@ end
 -- Keep the original on-disk representation available until a replacement is ready.
 local original
 function ADB:OpenHistory(sv)
+  self.newDatabase=not next(sv) and not self.lost
   original=sv
   local ok,live=pcall(self.DecodeHistory,self,sv)
   if ok then return live end
@@ -204,6 +205,8 @@ end)
 function ADB:StorageSummary()
   if self.storageFailed then return "Read failure" end
   if not original then return "Unavailable" end
+  if self.lost then return "Save failed to load" end
+  if self.newDatabase then return "New database (first save pending)" end
   if not original.packedVersion then return "Legacy (migration pending)" end
   local bytes,compressed,n=0,0,0
   for _,h in pairs(original.houses) do
@@ -229,7 +232,7 @@ ADB:AddCommand("storage",function(self,rest)
   end
   if rest=="packed" then self.legacyExport=nil end
   if not original or not original.packedVersion then
-    return self:Print("Legacy history loaded. Next save: %s",self.legacyExport and "legacy" or "packed")
+    return self:Print("%s. Next save: %s",self:StorageSummary(),self.legacyExport and "legacy" or "packed")
   end
   self:Print("Loaded history: %s. Next save: %s",self:StorageSummary(),
     self.legacyExport and "legacy" or "packed")

@@ -3,6 +3,8 @@ local a = {Print=function() end, Debug=function() end}
 function a:On(_, fn) self.logout=fn end
 function a:AddCommand(_,fn) self.command=fn end
 assert(loadfile("AuctionDB/Size.lua"))("AuctionDB",a)
+a:OpenHistory({})
+assert(a:StorageSummary():find("New database"))
 local h={items={},daily={},scans={{123,4,5}}}
 for i=1,500 do
   h.items[i]="1000,1,3,20 1500,2,5,10"
@@ -10,6 +12,7 @@ for i=1,500 do
 end
 local original={houses={Alliance=h}}
 a.sv=a:OpenHistory(original)
+assert(a:StorageSummary():find("Legacy"))
 a:logout()
 local packed=AuctionDBForeverSaved
 assert(packed.packedVersion==1 and #packed.houses.Alliance.packedItems.blocks==4)

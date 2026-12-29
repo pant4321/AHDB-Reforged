@@ -94,7 +94,7 @@ local function build()
       button(page,0,246,120,"Copy report",function() A:ShowBug() end)
       button(page,125,246,115,"View raw log",function() A:ShowBug(true) end)
       button(page,245,246,95,"Clear log",function() A.commands.clearlog.fn(A) end)
-      label(page,0,285):SetText("Raw logs may include character names.")
+      label(page,0,285):SetText("Copy report includes guild transfer details.\nRaw logs may include character names.")
     end
     function page.refresh()
       for key,c in pairs(checks) do
@@ -102,7 +102,7 @@ local function build()
         c:SetChecked(settings[key] or false)
       end
       if name=="Diagnostics" then
-        info:SetText(A:Diagnostics())
+        info:SetText(A:Diagnostics(true))
         choice:SetText("Logging   "..A.db.logLevel)
       elseif name=="Shopping" then choice:SetText("Tracker   "..A:TrackerMode())
       elseif name=="Scanning" then

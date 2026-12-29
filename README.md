@@ -23,20 +23,22 @@ Before downgrading, use `/ahdb storage legacy` and exit immediately if the expor
 
 AHDB asks once per character whether to share prices. If you opt in without a guild, sharing starts when you join one. Change your choice in **/ahdb > Advanced** or use `/ahdb guild on` and `/ahdb guild off`.
 
-Guild members need RC5 for the new transfer format. AHDB shares item IDs, minimums, medians and quantities from your latest faction scan over the hidden guild addon channel. Everyone in the guild can receive those broadcasts. AHDB never shares hover activity, shopping lists or sales records.
+RC6 can exchange prices with RC5. Use RC6 on both ends to compare transfer diagnostics. AHDB shares item IDs, minimums, medians and quantities from your latest faction scan over the hidden guild addon channel. Everyone in the guild can receive those broadcasts. AHDB never shares hover activity, shopping lists or sales records.
 
 Check progress with `/ahdb guild`. The first transfer is a compressed snapshot. If both clients have the same starting prices, the next scan can send just the changed fields and removed items. Otherwise AHDB sends a fresh snapshot. It checks the result before replacing your last good prices. Completed snapshots last up to 24 hours. RC4 caches lack a sender and are discarded on upgrade.
 
 A **G** in the browser or **Guild AH** on a tooltip means the guild price is newer. Crafting costs and shopping lists use it too. Your own price history, suffix-specific gear and neutral AH stay separate. Only original scanners publish. Guildmates can report inaccurate prices, so check listings before trading.
 
 - **Scanning** skips automatic scans when a full personal scan or verified guild snapshot is under 10 minutes old. Choose 5, 10, 15, 30 minutes or always scan when ready. The server cooldown still applies to manual scans.
-- **Diagnostics** shows this session's transferred payload and the last received update. Transfers pause during combat and raids. AHDB sends more slowly in groups.
+- **Diagnostics** shows this session's transferred payload and the last received update. Transfers pause during combat and raids. AHDB sends more slowly inside instances.
 - `/ahdb untrust <name>` removes that character from your trust list, blocks guild prices from them on this character and clears their current snapshot. Use `/ahdb blocked` and `/ahdb unblock <name>` to manage blocks. Older trusted whisper history has no source tags and remains in personal history.
 - Turning sharing off clears your guild cache. You can rejoin later without losing personal scans.
 
 ## Troubleshooting
 
 Open Diagnostics in settings or run `/ahdb diagnostics`. Press Ctrl+C to copy the selected report. It contains version, storage and scan metrics without raw log messages.
+
+For a slow sync, compare reports from both players before reloading. The sender's queue time measures how long ChatThrottleLib took to report each send, including any internal retries. It cannot identify the server's exact throttle limit. Packet rates omit gaps of eight seconds or longer. The last transfer time includes waiting for requests and validation. Stopped and rejected counts explain why received data may have no completed transfer. Counters reset on reload.
 
 Normal keeps routine messages and errors. Detailed adds timings and storage details to the saved log. Developer also records internal events and prints debug output in chat. Use `/ahdb debug normal` to return to normal logging. Review `/ahdb bug raw` for private details before sharing. Use `/ahdb clearlog` to erase the log.
 

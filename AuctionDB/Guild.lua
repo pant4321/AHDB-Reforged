@@ -26,7 +26,25 @@ function A:GuildPrices(h)
 end
 
 local restoring,previous
-local stats={sent=0,received=0}
+local stats={sent=0,received=0,tx=0,rx=0,retries=0,duplicates=0,repeated=0,
+  failed=0,throttles=0,queue=0,peak=0,paused=0,rejected=0,stopped=0,slow=0}
+local function tick(direction)
+  local now=GetTime()
+  local last=stats[direction.."Last"]
+  if last and now-last<8 then
+    local key=direction.."Seconds"
+    stats[key]=(stats[key] or 0)+now-last
+    stats[direction.."Intervals"]=(stats[direction.."Intervals"] or 0)+1
+  end
+  stats[direction.."Last"]=now
+  stats[direction]=stats[direction]+1
+end
+local function stop(reason)
+  if not incoming then return end
+  stats.stopped=stats.stopped+1
+  stats.reason=reason
+  incoming=nil
+end
 A.guildStats=stats
 local function blocked(name,guid)
   local t=AuctionDBForeverChar.blocked
@@ -98,7 +116,7 @@ end
 
 build=function(corrected)
   generation=generation+1
-  local gen,ts=generation,localScan()
+  local gen,ts,started=generation,localScan(),GetTime()
   if ts==0 then return end
   local h=A:SavedHouse(house)
   local base=offer or previous
@@ -115,6 +133,7 @@ build=function(corrected)
     end
     return A:EncodeMarket(rows,base)
   end,function(s)
+    stats.encode=GetTime()-started
     if not s or length(s.data)>MAX or (offer and offer.ts==ts and offer.hash==s.hash) then return end
     s.ts,s.corrected=ts,corrected or 0
     offer,sending,previous=s,nil,nil
@@ -126,6 +145,7 @@ local function sync()
   local key=current()
   if scope==key then return end
   generation=generation+1
+  stop("Guild changed or sharing off")
   restoring,previous,roster=nil,nil,nil
   scope,peers,offer,incoming,sending=key,{},nil,nil,nil
   nextRequest=0
@@ -155,9 +175,19 @@ local function publish(first,last,base,data)
     if paused() then sending=nil return end
     local i=job.pos
     job.pos=i+1
+    s.sent=s.sent or {}
+    local key=base..":"..i
     local part=data:sub((i-1)*WIDTH+1,i*WIDTH)
-    send("K",("%d,%d,%d,%d,%s"):format(s.ts,s.hash,base,i,part),function(ok)
-      if ok then stats.sent=stats.sent+#part end
+    send("K",("%d,%d,%d,%d,%s"):format(s.ts,s.hash,base,i,part),function(ok,wait,delay)
+      stats.queue=stats.queue+(wait or 0)
+      stats.peak=math.max(stats.peak,wait or 0)
+      if delay==0.5 then stats.slow=stats.slow+1 end
+      if ok then
+        tick("tx")
+        stats.sent=stats.sent+#part
+        if s.sent[key] then stats.repeated=stats.repeated+1 end
+        s.sent[key]=true
+      else stats.failed=stats.failed+1 end
       pump()
     end)
   end
@@ -196,6 +226,7 @@ listen("D",function(sender,payload)
   first,last,base=tonumber(first),tonumber(last),tonumber(base)
   if incoming and name==incoming.name and tonumber(hash)==incoming.hash and base==incoming.baseID
       and first==incoming.missing and last>=first and last<=incoming.n then
+    incoming.window=last
     nextRequest=GetTime()+4
   end
   if name~=A.myName or not offer or sending or tonumber(ts)~=offer.ts or tonumber(hash)~=offer.hash then return end
@@ -218,9 +249,13 @@ request=function()
       (not best or p.ts>best.ts or (p.ts==best.ts and (p.corrected>best.corrected or
         (p.corrected==best.corrected and p.name<best.name)))) then best=p end
   end
-  if not best then incoming=nil return end
+  if not best then
+    if incoming then stop(wanted(incoming) and "Source unavailable" or "Newer data available") end
+    return
+  end
   local s=incoming
   if not s or s.name~=best.name or s.hash~=best.hash or s.ts~=best.ts then
+    stop("Snapshot replaced")
     local base
     if not best.full and best.dn>0 and best.base~=0 then
       if cached and cached.hash==best.base then base=cached
@@ -236,11 +271,14 @@ request=function()
   if now<nextRequest then return end
   if s.attempts>=4 then
     if s.base then best.full=true else best.blocked=now+60 end
-    incoming=nil
+    stop("No response")
     return
   end
-  local last=math.min(s.n,s.missing+47)
-  while last>s.missing and s.parts[last] do last=last-1 end
+  local last=s.missing
+  while last<s.n and last<s.missing+47 and not s.parts[last+1] do last=last+1 end
+  if s.requested and s.missing<=s.requested then stats.retries=stats.retries+1 end
+  s.window=last
+  s.requested=math.max(s.requested or 0,last)
   s.attempts=s.attempts+1
   nextRequest=now+6
   send("D",("%s,%d,%d,%d,%d,%d"):format(s.name,s.ts,s.hash,s.baseID,s.missing,last))
@@ -251,30 +289,35 @@ listen("K",function(sender,payload)
   if paused() or not s or s.decoding or sender~=s.name or not wanted(s) then return end
   local ts,hash,base,i,data=payload:match("^(%d+),(%d+),(%d+),(%d+),(.+)$")
   i=tonumber(i)
-  if tonumber(ts)~=s.ts or tonumber(hash)~=s.hash or tonumber(base)~=s.baseID or i<1 or i>s.n or s.parts[i] then return end
-  local function reject()
+  if tonumber(ts)~=s.ts or tonumber(hash)~=s.hash or tonumber(base)~=s.baseID or i<1 or i>s.n then return end
+  if s.parts[i] then stats.duplicates=stats.duplicates+1 return end
+  local function reject(reason)
+    stats.rejected=stats.rejected+1
+    stats.reason=reason
     if peers[sender] then
       if s.base then peers[sender].full=true else peers[sender].blocked=GetTime()+60 end
     end
     incoming=nil
   end
-  if #data>WIDTH or (i<s.n and #data~=WIDTH) or data:find("[^%w%./+=]") then reject() return end
+  if #data>WIDTH or (i<s.n and #data~=WIDTH) or data:find("[^%w%./+=]") then reject("Invalid packet") return end
+  tick("rx")
   stats.received=stats.received+#data
   s.parts[i]=data
   s.got=s.got+1
   s.attempts=0
   while s.parts[s.missing] do s.missing=s.missing+1 end
-  nextRequest=GetTime()+((i%48==0 or i==s.n) and math.random()*0.4 or 2)
+  nextRequest=GetTime()+((i==s.window or i==s.n or s.parts[i+1]) and math.random()*0.4 or 2)
   if s.got~=s.n then return end
-  s.decoding=true
+  s.decoding=GetTime()
   local raw=table.concat(s.parts)
   A:CacheJob(function() return incoming==s end,function()
     return A:DecodeMarket(raw,s.base,s.ts,s.hash)
   end,function(out)
-    if not out then reject() return end
+    stats.decode=GetTime()-s.decoding
+    if not out then reject("Snapshot validation failed") return end
     incoming=nil
     s.guid=s.guid or rosterGUID(sender)
-    if current()~=scope or blocked(sender,s.guid) or not wanted(s) then return end
+    if current()~=scope or blocked(sender,s.guid) or not wanted(s) then stats.reason="Replaced during validation" return end
     out.ts,out.corrected,out.name,out.guid=s.ts,s.corrected,s.name,s.guid
     AuctionDBForeverChar.guildCache={version=3,scope=scope,ts=s.ts,hash=s.hash,data=out.data,
       corrected=s.corrected,name=sender,guid=s.guid}
@@ -286,6 +329,7 @@ end)
 local function upkeep()
   sync()
   if scope then
+    if incoming and paused() then stats.paused=stats.paused+1 end
     if cached and not fresh(cached.ts) then AuctionDBForeverChar.guildCache=nil change(nil) end
     if offer and not fresh(offer.ts) then offer,sending=nil,nil end
     if GetTime()>=nextHello then announce(false) end
@@ -303,6 +347,7 @@ A:Listen("OPTION_CHANGED",function(_,key)
 end)
 A:Listen("SCAN_DATA",function(_,e)
   if scope and e.house==A:SavedHouse(house) then
+    stop("Personal scan completed")
     previous=offer
     offer,sending,incoming=nil,nil,nil
     local ts=e.ts
@@ -324,6 +369,17 @@ A:Listen("SCAN_TOTALS",function(_,e)
   if scope and e.house==A:SavedHouse(house) and e.ts==localScan() then build(1) end
 end)
 
+function A:GuildProgress()
+  if not scope then return "Inactive" end
+  if paused() then return "Paused in combat or raid" end
+  if incoming then
+    if incoming.decoding then return "Checking prices..." end
+    return ("%s  %d%%   %d/%d packets   %ds"):format(incoming.base and "Update" or "Full",
+      100*incoming.got/incoming.n,incoming.got,incoming.n,GetTime()-incoming.started)
+  end
+  if sending then return ("Sharing prices  %d%%"):format(100*(sending.pos-1)/sending.n) end
+  return "Idle"
+end
 function A:GuildStatus()
   if not AuctionDBForeverChar.guildPrices then return "Disabled" end
   if not IsInGuild() then return "Waiting for guild" end
@@ -332,10 +388,8 @@ function A:GuildStatus()
   for _,p in pairs(peers) do if p.expires>GetTime() then count=count+1 end end
   local status=("%d guildmate%s sharing"):format(count,count==1 and "" or "s")
   local detail=cached and ("%d items, %s ago"):format(cached.count,self:Age(cached.ts)) or "No guild prices saved"
-  if incoming then detail=("Receiving prices  %d%%"):format(100*incoming.got/incoming.n)
-  elseif sending then detail=("Sharing prices  %d%%"):format(100*(sending.pos-1)/sending.n) end
-  if paused() then detail="Sync paused in combat or raid" end
-  if cached and not incoming and not sending and not paused() then detail=detail.." from "..cached.name end
+  if incoming or sending or paused() then detail=self:GuildProgress()
+  elseif cached then detail=detail.." from "..cached.name end
   return status,detail
 end
 A:AddCommand("guild",function(self,rest)
@@ -367,7 +421,7 @@ function A:BlockGuild(name)
     AuctionDBForeverChar.guildCache=nil
     change(nil)
   end
-  if incoming and (blocked(incoming.name,incoming.guid) or incoming.base) then incoming=nil end
+  if incoming and (blocked(incoming.name,incoming.guid) or incoming.base) then stop("Source blocked") end
   self:Print("Blocked guild prices from %s",name)
 end
 A:AddCommand("unblock",function(self,name)

@@ -2,6 +2,7 @@
 -- and saved history. No live guild traffic.
 math.randomseed(41)
 local now, clients, timers, sent = 200000, {}, {}, 0
+local duplicate=true
 local drop, corrupt, throttle = true, false, true
 local function advance(duration)
   local deadline=now+duration
@@ -30,7 +31,13 @@ local function client(name,sv)
           if drop then drop=false msg=nil
           elseif corrupt then msg=msg:gsub(".$","!") end
         end
-        if msg then b.events.CHAT_MSG_ADDON(b,prefix,msg,channel,a.myName) end
+        if msg then
+          b.events.CHAT_MSG_ADDON(b,prefix,msg,channel,a.myName)
+          if duplicate and b.myName=="Claire" and msg:match("^K;") then
+            duplicate=false
+            b.events.CHAT_MSG_ADDON(b,prefix,msg,channel,a.myName)
+          end
+        end
       end
     end
     return 0
@@ -53,6 +60,9 @@ local function client(name,sv)
   function a:AddCommand(k,fn) self[k..'Cmd']=fn end
   function a:Debug() end
   function a:Print() end
+  a.version="rc6"
+  a.db.logLevel="normal"
+  function a:StorageSummary() return "Test" end
   function a:Age(t) return tostring(now-t) end
   function a:PlayerHouse() return "Alliance" end
   function a:HouseKey(h) return "rp "..h end
@@ -67,7 +77,7 @@ local function client(name,sv)
     for i=1,n do self.h.items[i]=table.concat({ts,100+i,200+i,i},",") end
     self:Fire("SCAN_TOTALS",{house=self.h,ts=ts})
   end
-  for _,file in ipairs({"History","Comm","CacheCodec","Guild"}) do
+  for _,file in ipairs({"History","Comm","CacheCodec","Guild","Bug"}) do
     setfenv(assert(loadfile("AuctionDB/"..file..".lua")),env)("AuctionDB",a)
   end
   a:Fire("LOGIN")
@@ -92,6 +102,10 @@ for i=1,7800 do
 end
 print("7800 items, 2 receivers, one dropped packet, messages",sent,"saved bytes",#a.char.guildCache.data)
 assert(sent<900)
+assert(b.guildStats.throttles==1 and b.guildStats.repeated==1)
+assert(a.guildStats.retries>=1)
+assert(c.guildStats.duplicates>=1)
+assert(not a:Diagnostics():find("Bob"))
 a.h.items[1]="200001,5,6,7"
 assert(a:LatestPrice(1,"Alliance")[2]==5)
 a.h.browsePrices={ts=200002,data="1,3,12"}
@@ -104,6 +118,7 @@ corrupt=true
 b:scan(20,200280)
 advance(15)
 assert(a:LatestPrice(1,"Alliance")[1]==first and c:LatestPrice(1,"Alliance")[1]==200280)
+assert(a.guildStats.rejected>0)
 corrupt=false
 advance(100)
 assert(a:LatestPrice(1,"Alliance")[1]==200280 and not a:LatestPrice(7800,"Alliance"))
@@ -143,7 +158,7 @@ for _,v in ipairs({x,y}) do
   v.guild="Guild2"
   v.env.ChatThrottleLib={version=32,SendAddonMessage=function(_,priority,prefix,msg,ch,target,queue,cb)
     assert(priority=="BULK" and ch=="GUILD")
-    v.env.C_Timer.After(.02,function() cb(nil,v.env.C_ChatInfo.SendAddonMessage(prefix,msg,ch)==0) end)
+    v.env.C_Timer.After(v.latency or .02,function() cb(nil,v.env.C_ChatInfo.SendAddonMessage(prefix,msg,ch)==0) end)
   end}
 end
 local t=math.floor(now)
@@ -181,8 +196,12 @@ y:untrustCmd("sELLeR")
 assert(not y:MarketFresh("Alliance") and not y.char.guildCache)
 advance(85)
 assert(not y.char.guildCache)
+x.latency=.75
 y:unblockCmd("Seller")
-advance(50)
+advance(125)
+assert(x.guildStats.peak>=.75 and x.guildStats.queue>10)
+assert(x:Diagnostics():find("0.75s peak",1,true))
+assert(not y:Diagnostics():find("Seller"))
 assert(y.char.guildCache and y.guildStats.last:match("^Full"))
 advance(600)
 assert(not y:MarketFresh("Alliance"))

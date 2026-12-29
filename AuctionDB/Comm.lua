@@ -57,10 +57,11 @@ local function pump()
     table.remove(queue,1)
     local bulk=m[2]:sub(1,1)=="K"
     local delay=SPACING
-    if bulk and IsInGroup and IsInGroup() then delay=0.5 end
+    if bulk and IsInInstance and IsInInstance() then delay=0.5 end
+    local submitted=GetTime()
     ChatThrottleLib:SendAddonMessage("BULK",PREFIX,m[2],m[3],nil,"AHDBGuild",function(_,ok)
       C_Timer.After(ok and delay or 1,pump)
-      if m.done then m.done(ok) end
+      if m.done then m.done(ok,GetTime()-submitted,delay) end
     end)
     return
   end
@@ -71,6 +72,7 @@ local function pump()
     r = C_ChatInfo.SendAddonMessage(PREFIX, m[2], "WHISPER", m[1])
   end
   if r == Enum.SendAddonMessageResult.AddonMessageThrottle then
+    if m.scope then ADB.guildStats.throttles=ADB.guildStats.throttles+1 end
     C_Timer.After(1, pump)
     return
   end
