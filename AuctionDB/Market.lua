@@ -59,6 +59,30 @@ local function profitText(n)
   if n<0 then return "|cffff4040-"..txt.."|r" end
   return txt
 end
+-- Seller invoices contain a display name, not an item link. Resolve only the
+-- icon from the base item so random gear never acquires a misleading link.
+local function saleIcon(r)
+  if not r.iconID then
+    local names=A.sv.shoppingNames and A.sv.shoppingNames[GetLocale()]
+    local key=r.name:lower()
+    local id=names and names[key]
+    if not id then
+      local actual,link=C_Item.GetItemInfo(r.name)
+      if actual and link and actual:lower()==key then id=tonumber(link:match("item:(%d+)")) end
+    end
+    if not id and names then
+      local base=key:match("^(.+) of .+$")
+      if base then id=names[base] end
+    end
+    r.iconID=id
+  end
+  if r.iconID then
+    local icon=C_Item.GetItemIconByID(r.iconID)
+    if icon and icon~=134400 then return icon end
+    C_Item.RequestLoadItemDataByID(r.iconID)
+  end
+end
+
 local function paint(f)
   local n=#f.matches
   local pages=math.max(1,math.ceil(n/count))
@@ -76,7 +100,7 @@ local function paint(f)
     b.item=r
     if r then
       if f.mode==1 then describe(r) price(r) end
-      b.icon:SetTexture(r.icon or (r.id and C_Item.GetItemIconByID(r.id)) or 134400)
+      b.icon:SetTexture(r.icon or (f.mode==2 and saleIcon(r)) or (r.id and C_Item.GetItemIconByID(r.id)) or 134400)
       local q=r.quality and ITEM_QUALITY_COLORS[r.quality]
       b.name:SetTextColor(q and q.r or 1,q and q.g or .93,q and q.b or .78)
       b.name:SetText(r.name)
@@ -514,6 +538,14 @@ A:Listen("HISTORY_MERGED",function(_,id,house)
   if cache and cache.house==house and not cache.lookup[id] then cache.dirty=true end
 end)
 A:On("GET_ITEM_INFO_RECEIVED",function(_,id,ok)
+  if ok and win and win:IsShown() and win.mode==2 then
+    local icon=C_Item.GetItemIconByID(id)
+    if icon then
+      for _,b in ipairs(win.rows) do
+        if b.item and b.item.iconID==id then b.icon:SetTexture(icon) end
+      end
+    end
+  end
   if not cache then return end
   local r=cache.pending[id]
   if not r then return end
