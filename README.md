@@ -16,7 +16,7 @@ Build locally on Windows with `python installer/build.py` and test with `./insta
 Copy the inner `AuctionDB` folder into `Interface/AddOns`. This replaces the original addon and uses its saved data.
 
 - **Market** — Type `/ah` or left-click the minimap button to browse saved faction prices, sales and recipes anywhere.
-- **Shopping** — Open `/ahdb shopping` or the Shopping List tab in `/ah`. Paste one item per line, for example `60 Mithril Bar`. Right-click a Market item or Professions recipe to add it, or use **+** in the leveling window. Click the list name in the editor to switch lists. Edit a target to zero to remove it.
+- **Shopping** — Open `/ahdb shopping` or the Shopping List tab in `/ah`. Paste one item per line, for example `60 Mithril Bar`. Right-click a learned recipe in the in-game profession window to enter a craft count. Right-click a Market item or Professions recipe to add it, or use **+** in the leveling window. Click the list name in the editor to switch lists. Edit a target to zero to remove it.
 - **Tracker** — Enable it on the Shopping List tab to show bag counts at the AH. Click a row to search. Purchases remain manual. Cost estimates use saved faction prices and exclude unpriced materials.
 - **Sales** — Open your mailbox to record completed sale invoices. Use `/ahdb sales` for character history.
 - **Professions** — Open each profession to cache skill-up recipes. Hover a recipe for material costs or use `/ahdb craft` to compare recipes at saved AH minimums.

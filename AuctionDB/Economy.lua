@@ -371,6 +371,31 @@ TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item,function(tt,da
   local id=byOutput[data.id]
   if id and known[id] and not rowUnderMouse() then addCraft(tt,id,known[id]) end
 end)
+-- Look up recycled recipe rows at click time without replacing Blizzard's handlers.
+local pressedRecipe
+local function clickedRecipe()
+  local _,id=rowUnderMouse()
+  if id then return id end
+  if GameTooltip:IsShown() and inProfession(GameTooltip) and GameTooltip.GetItem then
+    local _,link=GameTooltip:GetItem()
+    local item=link and tonumber(link:match("item:(%d+)"))
+    if item then return byOutput[item] end
+  end
+end
+watcher:SetScript("OnEvent",function(_,event,button)
+  if not open or button~="RightButton" then return end
+  if event=="GLOBAL_MOUSE_DOWN" then
+    pressedRecipe=clickedRecipe()
+    return
+  end
+  local id=pressedRecipe
+  pressedRecipe=nil
+  if not id or not known[id] or clickedRecipe()~=id then return end
+  local spec=materials(id)
+  if not spec then return A:Print("Recipe materials unavailable.") end
+  clearHover()
+  A:ShoppingPrompt(nil,known[id].name,spec)
+end)
 local scheduled
 local function refresh()
   if not open or scheduled then return end
@@ -383,10 +408,19 @@ local function refresh()
     if panel and panel.mode=="craft" and panel:IsShown() then crafts() else indexRecipes() saveRecipes() end
   end)
 end
-A:On("TRADE_SKILL_SHOW",function() open=true watcher:Show() refresh() end)
+A:On("TRADE_SKILL_SHOW",function()
+  open=true
+  watcher:RegisterEvent("GLOBAL_MOUSE_DOWN")
+  watcher:RegisterEvent("GLOBAL_MOUSE_UP")
+  watcher:Show()
+  refresh()
+end)
 A:On("TRADE_SKILL_UPDATE",refresh)
 A:On("TRADE_SKILL_CLOSE",function()
   open=false
+  pressedRecipe=nil
+  watcher:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+  watcher:UnregisterEvent("GLOBAL_MOUSE_UP")
   watcher:Hide()
   clearHover()
   if panel and panel.mode=="craft" then panel:Hide() end
