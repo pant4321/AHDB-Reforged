@@ -1,9 +1,3 @@
--- /<addon> bug: a (resizable) window with the recent output of the addon (timestamped) in a selectable edit box, to copy/paste
--- into a report. Same file in each addon, keep the copies identical: the addon table provides
---   log     = list of lines (may be replaced by a new table once the saved variables are loaded)
---   logName = short name for the title and help, e.g. "AHDB"
---   slash   = slash command, e.g. "/ahdb"
--- and AddCommand / Print; this adds the bug and clearlog commands and A:ShowBug().
 local addonName, A = ...
 
 local frame
@@ -12,7 +6,7 @@ local function build()
   frame = CreateFrame("Frame", addonName .. "BugFrame", UIParent, "BackdropTemplate")
   frame:SetSize(640, 400)
   frame:SetPoint("CENTER")
-  frame:SetFrameStrata("DIALOG")
+  frame:SetFrameStrata("FULLSCREEN_DIALOG")
   frame:SetBackdrop({
     bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
     edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
@@ -42,7 +36,8 @@ local function build()
 
   local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   title:SetPoint("TOP", 0, -16)
-  title:SetText(A.logName .. " log: Ctrl+A or click + Shift-click to select, Ctrl+C to copy, Escape to close")
+  frame.title=title
+
 
   local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
   close:SetPoint("TOPRIGHT", -6, -6)
@@ -95,19 +90,32 @@ local function build()
   frame.edit = edit
 end
 
-function A:ShowBug()
+-- Only explicit metrics belong in the report. Never include free-form log lines.
+function A:Diagnostics()
+  local p,b,r=self.sv.lastPerformance,self.sv.lastBrowse,self.sv.scanRequest
+  local lines={"AHDB Reforged "..self.version.."  /  "..self.db.logLevel,
+    "Last save: "..self:StorageSummary(),
+    p and ("Full: %d auctions, %d items in %.1fs (wait %.1fs)"):format(p.auctions or 0,p.items or 0,p.duration or 0,p.wait or 0) or "Full: no timing yet",
+    b and ("Browse: %d pages in %.1fs, %d throttle waits"):format(b.pages or 0,b.seconds or 0,b.throttles or 0) or "Browse: no timing yet",
+    "Recovery: "..(self.db.recovery and "auto" or "manual").."  /  "..(r and GetServerTime()-r.started<900 and "unfinished request" or "idle")}
+  return table.concat(lines,"\n")
+end
+
+function A:ShowBug(raw)
   if not frame then build() end
-  local edit = frame.edit
-  edit:SetText(table.concat(self.log, "\n")) -- cursor at the end: opens scrolled to the newest lines
-  edit.anchor = nil
+  frame.title:SetText((raw and "Raw log (may contain names)" or "Diagnostics").."    Ctrl+C to copy    Escape to close")
+  local edit=frame.edit
+  edit:SetText(raw and table.concat(self.log,"\n") or self:Diagnostics())
+  edit.anchor=nil
   frame:Show()
   edit:SetFocus()
   edit:HighlightText()
 end
 
-A:AddCommand("bug", function(self) self:ShowBug() end,
-             "bug - show the recent " .. A.logName .. " messages (with time) in a copyable window")
-A:AddCommand("clearlog", function(self)
-  wipe(self.log) -- same table as the saved one, so it stays cleared across reloads
-  self:Print("log cleared")
-end, "clearlog - empty the log shown by " .. A.slash .. " bug (e.g. before reproducing a problem)")
+A:AddCommand("diagnostics",function(self) self:ShowBug() end,"diagnostics - copy a report without character names")
+A:AddCommand("bug",function(self,rest) self:ShowBug(rest=="raw") end,"bug [raw] - report or private raw log")
+A:AddCommand("clearlog",function(self)
+  wipe(self.log)
+  if frame then frame.edit:SetText("") frame:Hide() end
+  print("AHDB log cleared")
+end,"clearlog - empty the saved log")

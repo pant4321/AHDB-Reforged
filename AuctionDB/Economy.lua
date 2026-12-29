@@ -50,6 +50,7 @@ local function estimate(id, saved)
 end
 
 local function addCraft(tt, id, info)
+  if A.db and A.db.craftTips==false then return end
   local cost = estimate(id)
   if not cost then return end
   tt:AddLine(" ")
@@ -393,7 +394,7 @@ local function clickedRecipe()
   end
 end
 watcher:SetScript("OnEvent",function(_,event,button)
-  if not open or button~="RightButton" then return end
+  if not open or (A.db and A.db.craftClick==false) or button~="RightButton" then return end
   if event=="GLOBAL_MOUSE_DOWN" then
     pressedRecipe=clickedRecipe()
     return

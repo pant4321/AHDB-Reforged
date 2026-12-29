@@ -6,7 +6,6 @@
    Auction House DataBase (AHDB): records AH price history, vendor and AH prices in tooltips, and warns before you
    list something for less than a vendor pays.
 
-   Get this addon binary release using curse/twitch client or on wowinterface
    The source of the addon resides on https://github.com/pant4321/AHDB-Reforged
 
    Releases detail/changes are on https://github.com/pant4321/AHDB-Reforged/releases
@@ -16,27 +15,29 @@ local addonName, ADB = ...
 _G.AuctionDB = ADB
 
 ADB.prefix = "|cFF99E5FFAHDB Reforged:|r "
-ADB.logName, ADB.slash = "AHDB", "/ahdb" -- for Bug.lua
--- the packager substitutes the toc's version with the release tag; a source checkout still has the placeholder
+ADB.logName, ADB.slash = "AHDB Reforged", "/ahdb" -- for Bug.lua
+-- The installer and ZIP use the same TOC version.
 ADB.version = C_AddOns.GetAddOnMetadata(addonName, "Version") or "?"
 if ADB.version:find("^@") then ADB.version = "dev" end
 ADB.defaults = {
-  debug = false,
+  debug = false, logLevel = "normal", scanSummary = true, shortcut = true,
+  showHistory = true, showVendor = true, craftTips = true, craftClick = true,
+  conservative = false, recovery = true,
   autoScan = true, -- full scan when opening the AH (if not throttled)
   sellWarning = true, -- warn on the AH sell pages when the price nets less than a vendor pays
   recordScans = false, -- keep every auction of the last scans (AHDBapp format, see Record.lua)
   keepScans = 3, -- full scans kept per auction house when recording
   tooltip = true,
-  askPeers = true, -- ask trusted characters (other accounts) for prices (Comm.lua)
-  answerLive = true, -- do live AH searches asked by trusted characters (Live.lua)
-  chatAnswers = true, -- answer "!ahdb <item>" in guild / party / raid chat (Chat.lua)
-  scanReadyAlert = true, -- chat message when the next full scan is possible, if not at the AH
+  askPeers = false, -- ask trusted characters (other accounts) for prices (Comm.lua)
+  answerLive = false, -- do live AH searches asked by trusted characters (Live.lua)
+  chatAnswers = false, -- answer "!ahdb <item>" in guild / party / raid chat (Chat.lua)
+  scanReadyAlert = false, -- chat message when the next full scan is possible, if not at the AH
   scanWait = 2, -- minutes to wait for full scan data before giving up (1-6)
   minimapButton = true,
   minimapAngle = 200 -- degrees, position of the minimap button around the minimap
 }
 
--- Everything we print (debug included, shown or not) is also kept: last MAX_LOG lines, saved across reloads (see Bug.lua).
+-- Output enabled by the current logging level is also kept: last MAX_LOG lines, saved across reloads (see Bug.lua).
 local MAX_LOG = 300
 local log = {}
 ADB.log = log
@@ -57,6 +58,12 @@ function ADB:Print(msg, ...)
 end
 
 function ADB:Debug(msg, ...)
+  if not self.db or self.db.logLevel~="developer" then return end
+  self:Detail(msg,...)
+end
+
+function ADB:Detail(msg,...)
+  if not self.db or self.db.logLevel=="normal" then return end
   if select("#", ...) > 0 then msg = msg:format(...) end
   record("[debug] " .. msg)
   if not (self.db and self.db.debug) then return end
@@ -106,9 +113,17 @@ ADB:On("ADDON_LOADED", function(self, name)
   local sv = self:OpenHistory(AuctionDBForeverSaved)
   local s = sv.settings or {}
   sv.settings = s
+  if s.logLevel == nil and s.debug then s.logLevel = "developer" end
   for k, v in pairs(self.defaults) do if s[k] == nil then s[k] = v end end
   s.historySize = nil -- replaced by the 2 days of scans + 180 days of daily prices (History.lua)
   self.db = s
+  if s.shortcut then
+    local taken = false
+    for key, value in pairs(_G) do
+      if type(key)=="string" and key:match("^SLASH_") and type(value)=="string" and value:lower()=="/ah" then taken=true break end
+    end
+    if not taken then SLASH_AHDBMARKET2="/ah" end
+  end
   -- per auction house (see ADB:HouseKey: "na-forever-rp Alliance" on WoW Forever, "Alliance", "Horde", "Neutral"
   -- elsewhere): items and daily = itemID -> price history (see History.lua), scans = list of {ts, entries, items}
   sv.houses = sv.houses or {}
@@ -121,8 +136,8 @@ ADB:On("ADDON_LOADED", function(self, name)
 end)
 
 ADB:On("PLAYER_LOGIN", function(self)
-  -- each login or /reload starts with a marker, so it's easy to see where to start copying in /ahdb bug
-  record(("---reload--- %s %s - AHDB %s"):format(date("%Y-%m-%d"), tostring(GetUnitName("player", true)), self.version))
+  -- each login or /reload starts with a marker, so it's easy to see where to start copying in /ahdb bug raw
+  record(("---reload--- %s %s - AHDB %s"):format(date("%Y-%m-%d"), "session", self.version))
   if WOW_PROJECT_ID == 18 then self.realm = self:Region() .. "-forever-" .. self:Ruleset() end
   self:Debug("realm %s", tostring(self.realm))
   if self.lost then
@@ -185,7 +200,8 @@ function ADB:ParseOnOff(arg, current)
   arg = (arg or ""):lower()
   if arg == "on" then return true end
   if arg == "off" then return false end
-  return not current
+  if arg == "" then return not current end
+  return nil
 end
 
 -- "1g20s5c", "20s", "150" (copper) -> copper; nil if not parsable.
@@ -265,33 +281,45 @@ function ADB:AddCommand(name, fn, help)
   table.insert(self.commandOrder, name)
 end
 
-function ADB:Help()
-  self:Print("%s commands (|cFF99E5FF/ahdb <command>|r):", self.version)
-  for _, name in ipairs(self.commandOrder) do print("  |cFF99E5FF/ahdb|r " .. self.commands[name].help) end
-end
-
-SLASH_AHDB1 = "/ahdb"
-SlashCmdList["AHDB"] = function(msg)
-  local cmd, rest = (msg or ""):match("^(%S*)%s*(.-)%s*$")
-  local c = ADB.commands[cmd:lower()]
-  if c then
-    c.fn(ADB, rest)
-  else
-    ADB:Help()
+local groups = {
+  common = {"market","shopping","sales","craft","price","scan","options"},
+  advanced = {"browse","totals","partial","progress","next","pause","resume","stoptotals",
+    "autoscan","tooltip","graph","live","trust","untrust","keepscans","unsellable","storage"},
+  debug = {"diagnostics","debug","bug","clearlog","version"}
+}
+function ADB:Help(group)
+  local list=groups[group] or groups.common
+  self:Print("Commands  |cFF99E5FF/ahdb help advanced|r  |cFF99E5FF/ahdb help debug|r")
+  for _,name in ipairs(list) do
+    local entry=self.commands[name]
+    if entry then print("  |cFF99E5FF/ahdb|r "..entry.help) end
   end
 end
 
-ADB:AddCommand("help", function(self) self:Help() end, "help - this list")
-ADB:AddCommand("debug", function(self, rest)
-  self.db.debug = self:ParseOnOff(rest, self.db.debug)
-  self:Print("debug is now %s", tostring(self.db.debug))
-end, "debug [on|off] - toggle debug output")
-ADB:AddCommand("autoscan", function(self, rest)
-  self.db.autoScan = self:ParseOnOff(rest, self.db.autoScan)
-  self:Print("full scan when opening the AH is now %s", tostring(self.db.autoScan))
-end, "autoscan [on|off] - full scan when opening the AH")
-ADB:AddCommand("tooltip", function(self, rest)
-  self.db.tooltip = self:ParseOnOff(rest, self.db.tooltip)
-  self:Print("tooltip info is now %s", tostring(self.db.tooltip))
-end, "tooltip [on|off] - vendor and AH prices in item tooltips")
-ADB:AddCommand("version", function(self) self:Print("version %s", self.version) end, "version - show AHDB version")
+SLASH_AHDB1 = "/ahdb"
+SlashCmdList.AHDB = function(msg)
+  local cmd, rest=(msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
+  local c=ADB.commands[cmd=="" and "options" or cmd:lower()]
+  if c then return c.fn(ADB,rest) end
+  ADB:Print("Unknown command. Try /ahdb help")
+end
+ADB:AddCommand("help",function(self,rest) self:Help(rest:lower()) end,"help [advanced|debug] - commands")
+local function toggle(name,key,description)
+  ADB:AddCommand(name,function(self,rest)
+    local value=self:ParseOnOff(rest,self.db[key])
+    if value==nil then return self:Print("Use /ahdb %s on or off",name) end
+    self:SetOption(key,value)
+  end,name.." [on|off] - "..description)
+end
+toggle("autoscan","autoScan","scan on opening the AH")
+toggle("tooltip","tooltip","item prices")
+ADB:AddCommand("debug", function(self,rest)
+  local level=rest:lower()
+  if level=="" then level=self.db.logLevel=="normal" and "developer" or "normal" end
+  if level=="on" then level="developer" elseif level=="off" then level="normal" end
+  if level~="normal" and level~="detailed" and level~="developer" then
+    return self:Print("Use /ahdb debug normal, detailed or developer")
+  end
+  self:SetOption("logLevel",level)
+end,"debug [normal|detailed|developer] - logging level")
+ADB:AddCommand("version",function(self) self:Print("Version %s",self.version) end,"version - installed version")

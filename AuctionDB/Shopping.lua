@@ -298,7 +298,7 @@ local function editor()
       d:Hide()
       if page then page.offset=0 page.start=math.max(0,db.active-13) end
       A:RefreshShopping()
-      A:Print("Saved: %s",list.name)
+
     end
     if d.mode=="import" then
       d.ok:Disable()
@@ -551,6 +551,14 @@ function A:RefreshShopping()
       end
     end
   end
+end
+function A:TrackerMode()
+  local db=book()
+  return db.track=="always" and "Always" or db.track and "AH only" or "Off"
+end
+function A:SetTrackerMode(value)
+  book().track=value
+  self:RefreshShopping()
 end
 local function refresh() A:RefreshShopping() end
 A:On("BAG_UPDATE_DELAYED",refresh)

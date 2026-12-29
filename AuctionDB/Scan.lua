@@ -94,14 +94,14 @@ function ADB:CanScan() return self.ahOpen and not self.scanState and self:ScanCo
 unfinished = {}
 local retryTotals
 local function browseOnly(self)
-  self:Print("Updating %s prices from browse listings", self.house)
+  self:Detail("Updating %s prices from browse listings", self.house)
   self:BrowseTotals({fallback=true, house=self:House(self.house), name=self.house})
 end
 
 recover = function(self)
   local r=request(self)
   if not r or self.scanState or not self.ahOpen or self.house~=r.house or IsShiftKeyDown() then return end
-  if not self.db.autoScan then
+  if not self.db.autoScan or self.db.recovery==false then
     if r.phase=="retry" then
       self:Print("Scan retry ready at the %s AH: click AHDB Scan or run /ahdb scan", r.house)
     elseif r.phase=="fallback" then
@@ -170,7 +170,7 @@ function ADB:Scan(force)
   self:ScheduleReady()
   unfinished[r.key]=nil
   waitForReply(self,r)
-  self:Print("%s of the %s AH started...",retry and "retry" or "full scan",self.house)
+  self:Debug("%s of the %s AH started...",retry and "retry" or "full scan",self.house)
   C_AuctionHouse.ReplicateItems()
 end
 
@@ -364,7 +364,8 @@ end, "partial [itemID] - inspect separately saved observations")
 
 function ADB:ReadReplicate()
   local n = C_AuctionHouse.GetNumReplicateItems()
-  self:Debug("scan data after %.1fs: %d entries", GetTime() - self.scanStart, n)
+  self.waitSeconds=GetTime()-self.scanStart
+  self:Detail("scan data after %.1fs: %d entries", GetTime() - self.scanStart, n)
   local e = {
     n = 0,
     item = {},
@@ -453,7 +454,7 @@ function ADB:ReadReplicate()
       C_Timer.After(0, step)
       return
     end
-    self:Debug("read %d entries (%d with a bid) in %.1fs", e.n, withBids, GetTime() - self.scanStart)
+    self:Detail("read %d entries (%d with a bid) in %.1fs", e.n, withBids, GetTime() - self.scanStart)
     if e.n ~= n then return interrupted() end
     pending = nil
     partial(self, self.scanHouseName).snapshot = nil
@@ -509,8 +510,9 @@ end
 function ADB:ScanDone(e)
   self.scanState = nil
   self.sv.scanRequest=nil
-  self:Print("scan done in %.0fs: %d auctions, %d items (%d with bids)", GetTime() - self.scanStart, e.n, e.nItems,
-             e.withBids)
+  local seconds=GetTime()-self.scanStart
+  self.sv.lastPerformance={time=GetServerTime(),duration=seconds,wait=self.waitSeconds,items=e.nItems,auctions=e.n}
+  if self.db.scanSummary~=false then self:Print("%d items updated in %.0fs",e.nItems,seconds) end
   self:Fire("SCAN_STATE")
   self:Fire("SCAN_DATA", e)
   if self.house == self.scanHouseName then
@@ -733,7 +735,7 @@ function ADB:BrowseTotals(e)
   self:Fire("SCAN_STATE")
   local job = {
     e = e, house = self.house, start = GetTime(), wallStart = GetServerTime(), pausedTotal = 0, tries = 0, pages = 0,
-    nextPage = GetTime(), interval = MIN_INTERVAL, clean = 0, throttleWaits = 0, replyTime = 0, gen = 0,
+    nextPage = GetTime(), interval = self.db.conservative and 0.75 or MIN_INTERVAL, clean = 0, throttleWaits = 0, replyTime = 0, gen = 0,
   }
   if sellVisible() then
     job.sellPaused = true
@@ -851,7 +853,7 @@ function ADB:ApplyTotals(e)
         end
         if count > 0 then e.house.browsePrices = {ts = e.ts, data = table.concat(parts, " ")} end
         if e.request and self.sv.scanRequest == e.request then self.sv.scanRequest = nil end
-        self:Print("Browse complete: %d minimum prices, no medians", count)
+        if self.db.scanSummary then self:Print("Browse complete: %d minimum prices, no medians", count) end
         self:Fire("BROWSE_PRICES", e.name)
       else
         self:CorrectScan(e, totals)
@@ -877,7 +879,7 @@ retryTotals = function(self, expected)
     return self:Print("Need a full scan from the last 15 minutes at this AH. Use /ahdb scan when ready.")
   end
   unfinished[self:HouseKey(self.house)] = nil
-  self:Print("Starting totals only for the %s AH scan from %d seconds ago", self.house, GetServerTime()-scan[1])
+  self:Debug("Starting totals only for the %s AH scan from %d seconds ago", self.house, GetServerTime()-scan[1])
   self:BrowseTotals({house=h, ts=scan[1], n=scan[2], nItems=scan[3], byItem={}, retryHouse=self.house})
 end
 ADB:AddCommand("totals", function(self) retryTotals(self) end, "totals - retry commodity corrections for the latest recent full scan")
@@ -922,7 +924,7 @@ function ADB:CorrectScan(e, totals)
     local d = diffs[i]
     self:Debug("totals: %s %d in the scan, %d listed", select(2, C_Item.GetItemInfo(d[1])) or d[1], d[2], d[3])
   end
-  self:Print("AH totals: %d items had more listed than in the scan (+%d, %d not in it at all), quantities corrected",
+  self:Debug("AH totals: %d items had more listed than in the scan (+%d, %d not in it at all), quantities corrected",
              fixed, added, missing)
   self:Fire("SCAN_TOTALS", e)
 end
@@ -937,7 +939,7 @@ local function browseResults(self)
   browse.clean = (browse.clean or 0) + 1
   if browse.clean >= 5 then
     browse.clean = 0
-    browse.interval = math.max(MIN_INTERVAL, (browse.interval or MIN_INTERVAL) * 0.85)
+    browse.interval = math.max(self.db.conservative and 0.75 or MIN_INTERVAL, (browse.interval or MIN_INTERVAL) * 0.85)
   end
   if not AH.HasFullBrowseResults() then
     browse.more = true
@@ -961,7 +963,8 @@ local function browseResults(self)
   if e.fallback then e.ts = GetServerTime() end
   local elapsed = now - browse.start - (browse.pausedTotal or 0)
   local wallElapsed = math.max(0, GetServerTime() - (browse.wallStart or GetServerTime()) - math.floor(browse.pausedTotal or 0))
-  self:Debug("browse: %d results in %.1fs (%ds wall, %d pages, %.2fs avg reply, %d throttles, %.2fs interval, %s)",
+  self.sv.lastBrowse={time=GetServerTime(),seconds=elapsed,pages=browse.pages,throttles=browse.throttleWaits or 0}
+  self:Detail("browse: %d results in %.1fs (%ds wall, %d pages, %.2fs avg reply, %d throttles, %.2fs interval, %s)",
     #results, elapsed, wallElapsed, browse.pages, (browse.replyTime or 0) / math.max(1, browse.pages),
     browse.throttleWaits or 0, browse.interval or MIN_INTERVAL, browse.filtered and "non-gear" or "all")
   browse = nil
@@ -1274,7 +1277,10 @@ end)
 
 ADB:AddCommand("next", function(self) self:Print(self:ScanStatusText()) end,
                "next - time left before the next full AH scan (also in the minimap button's tooltip)")
-ADB:AddCommand("scan", function(self, rest) self:Scan(rest == "force") end,
+ADB:AddCommand("scan", function(self, rest)
+  if rest~="" and rest~="force" then return self:Print("Use /ahdb scan or /ahdb scan force") end
+  self:Scan(rest=="force")
+end,
                "scan [force] - full AH scan (AH open, once per 15 min; force: ignore AHDB's timer)")
 
 ADB:AddCommand("deep", function(self) self:Scan(false) end, "deep - alias for scan")

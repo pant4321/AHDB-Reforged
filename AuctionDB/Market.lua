@@ -522,7 +522,7 @@ function A:OpenShopping()
   win:Show()
   selectMode(win,4)
 end
-SLASH_AHDBMARKET1="/ah"
+SLASH_AHDBMARKET1="/ahreforged"
 SlashCmdList.AHDBMARKET=function() A:ToggleMarket() end
 A:AddCommand("market",function() A:ToggleMarket() end,"market - saved auction prices")
 local function refresh()

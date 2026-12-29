@@ -184,8 +184,8 @@ function ADB:FitSavedData()
     self:Print("Save exceeds safe size. Keeping prior history.")
     return
   end
-  self:Debug("saved data: %d constants, %d/%d compressed blocks, %d KB history",total,
-    stats.compressed,stats.blocks,math.floor(stats.bytes/1024))
+  if self.Detail then self:Detail("saved data: %d constants, %d/%d compressed blocks, %d KB history",total,
+    stats.compressed,stats.blocks,math.floor(stats.bytes/1024)) end
   return out
 end
 
@@ -201,6 +201,24 @@ ADB:On("PLAYER_LOGOUT",function(self)
   end
 end)
 
+function ADB:StorageSummary()
+  if self.storageFailed then return "Read failure" end
+  if not original then return "Unavailable" end
+  if not original.packedVersion then return "Legacy (migration pending)" end
+  local bytes,compressed,n=0,0,0
+  for _,h in pairs(original.houses) do
+    for _,field in ipairs({h.packedItems,h.packedDaily}) do
+      for _,v in ipairs(field.blocks) do
+        bytes=bytes+#v
+        n=n+1
+        if v:sub(1,1)=="Z" then compressed=compressed+1 end
+      end
+    end
+  end
+  return ("%.1f MiB history, %d/%d compressed, %.1f%% capacity used"):format(
+    bytes/1048576,compressed,n,100*countConstants(original)/LIMIT)
+end
+
 -- One-shot export for rollback. Recheck the budget when the client actually saves.
 ADB:AddCommand("storage",function(self,rest)
   if self.storageFailed then return self:Print("Storage unavailable. Original save protected.") end
@@ -213,15 +231,6 @@ ADB:AddCommand("storage",function(self,rest)
   if not original or not original.packedVersion then
     return self:Print("Legacy history loaded. Next save: %s",self.legacyExport and "legacy" or "packed")
   end
-  local bytes,blocks,compressed=0,0,0
-  for _,h in pairs(original.houses) do
-    for _,data in ipairs({h.packedItems,h.packedDaily}) do
-      for _,block in ipairs(data.blocks) do
-        bytes,blocks=bytes+#block,blocks+1
-        if block:sub(1,1)=="Z" then compressed=compressed+1 end
-      end
-    end
-  end
-  self:Print("Loaded history: %.1f MiB, %d/%d compressed blocks. Next save: %s",bytes/1048576,compressed,blocks,
+  self:Print("Loaded history: %s. Next save: %s",self:StorageSummary(),
     self.legacyExport and "legacy" or "packed")
 end,"storage [legacy|packed] - inspect storage or select next save format")

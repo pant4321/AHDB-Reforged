@@ -1,2 +1,5 @@
 /AHDB-Reforged.exe
 /AuctionDB-Forever.exe
+
+/dist/
+__pycache__/

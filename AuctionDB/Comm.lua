@@ -144,6 +144,7 @@ end
 
 -- ask: they answer with theirs (when we just logged in or trusted them)
 function ADB:Announce(ask, to)
+  if not (self.db.askPeers or self.db.answerLive) then return end
   local p = self:Presence()
   for _, name in pairs(to and {to} or self.trusted) do
     if name ~= self.myName then self:Send(name, ask and "I" or "i", "0", p, "presence " .. p) end

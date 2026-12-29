@@ -217,6 +217,7 @@ end
 
 -- Sends the answer and checks it shows in the channel (a message the server refuses just doesn't).
 local function say(self, channel, msg, what)
+  if not self.db.chatAnswers then return end
   echo[channel] = msg
   self:Debug("!ahdb: sending in %s: %s", channel, (msg:gsub("|c%x+|H(item:%d+)[^|]*|h(%b[])|h|r", "<link %1 %2>")))
   C_ChatInfo.SendChatMessage(msg, channel)
@@ -360,6 +361,7 @@ local lastTold = {} -- channel -> GetTime()
 
 -- ask: they answer with theirs (when we join a group, at login)
 local function tell(self, channel, ask)
+  if not self.db.chatAnswers then return end
   if not channel or (not ask and lastTold[channel] and GetTime() - lastTold[channel] < 2) then return end
   lastTold[channel] = GetTime()
   local p = self:Presence()
