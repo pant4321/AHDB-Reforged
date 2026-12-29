@@ -267,11 +267,11 @@ local function editor()
       finish()
     else
       local qty=tonumber(raw)
-      if not raw:match("^%d+$") or qty>999999 or (qty==0 and d.mode~="edit") then
+      if not raw:match("^%d+$") or qty>999999 or qty==0 then
         return finish(nil,"Invalid quantity")
       end
       if d.mode=="edit" then
-        list.items[d.id]=qty>0 and qty or nil
+        list.items[d.id]=qty
         finish()
       elseif d.recipe then
         local amounts={}
@@ -280,7 +280,14 @@ local function editor()
       else finish({[d.id]=qty}) end
     end
   end)
-  uiButton(d,184,-294,150,"Cancel",function() d:Hide() end)
+  d.cancel=uiButton(d,184,-294,150,"Cancel",function() d:Hide() end)
+  d.remove=uiButton(d,126,-294,102,"Delete",function()
+    if d.mode~="edit" or not d:IsShown() then return end
+    local db=book()
+    db.lists[d.index].items[d.id]=nil
+    d:Hide()
+    A:RefreshShopping()
+  end)
   d:SetScript("OnHide",function() d.token=nil e:ClearFocus() end)
   return d
 end
@@ -295,6 +302,12 @@ local function prompt(mode,title,hint,value,id,recipe)
   d.hint:SetText(hint)
   d.error:SetText("")
   d.ok:Enable()
+  local editing=mode=="edit"
+  d.remove:SetShown(editing)
+  d.ok:SetWidth(editing and 102 or 150)
+  d.cancel:SetWidth(editing and 102 or 150)
+  d.cancel:ClearAllPoints()
+  d.cancel:SetPoint("TOPLEFT",editing and 235 or 184,-294)
   d.ok:SetText(mode=="delete" and "Confirm" or "Save")
   d:Show()
   d.edit:SetShown(mode~="delete")
@@ -388,7 +401,7 @@ function A:BuildShopping(parent,button,text,panel)
     b.cost=text(b,419,-6,116,"GameFontHighlightSmall","RIGHT")
     b:SetScript("OnClick",function() search(b.r.id) end)
     b.edit=button(body,556,-36-(i-1)*27,52,"Edit",function()
-      prompt("edit",b.r.name,"Target quantity (0 removes)",tostring(b.r.target),b.r.id)
+      prompt("edit",b.r.name,"Target quantity",tostring(b.r.target),b.r.id)
     end)
     f.rows[i]=b
   end
