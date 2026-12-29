@@ -41,6 +41,33 @@ internal static class Swap {
         if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint)!=0)
             throw new IOException("Linked folder detected. No changes made.\n"+dir);
     }
+    static bool FilesEqual(string a, string b) {
+        var fa = new FileInfo(a); var fb = new FileInfo(b);
+        if (!fa.Exists || !fb.Exists || fa.Length != fb.Length) return false;
+        var ba = File.ReadAllBytes(a); var bb = File.ReadAllBytes(b);
+        for (int i = 0; i < ba.Length; i++) if (ba[i] != bb[i]) return false;
+        return true;
+    }
+    static void CopyDirectory(string source, string target) {
+        Directory.CreateDirectory(target);
+        foreach (var file in Directory.GetFiles(source)) {
+            string destFile = Join(target, Path.GetFileName(file));
+            if (FilesEqual(file, destFile)) continue;
+            File.Copy(file, destFile, true);
+        }
+    }
+    static bool IsWowRunning(string root) {
+        string target = Join(root, "Wow.exe");
+        foreach (var p in Process.GetProcessesByName("Wow")) {
+            using (p) {
+                try {
+                    if (String.Equals(p.MainModule.FileName, target, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                } catch (Exception) { } // Ignore inaccessible or exiting processes.
+            }
+        }
+        return false;
+    }
     internal static string Install(string root) {
         root = Path.GetFullPath(root).TrimEnd('\\');
         if (!Valid(root)) throw new IOException("Select the _forever_ folder containing Wow.exe and Interface\\AddOns.");
@@ -70,15 +97,37 @@ internal static class Swap {
         foreach(var line in File.ReadAllLines(toc))
             if (line.EndsWith(".lua") && new FileInfo(Join(stage,line)).Length==0)
                 throw new IOException("Incomplete package.");
-        if (existing) Directory.Move(dest,backup);
-        try { Directory.Move(stage,dest); }
-        catch {
-            if (existing) {
-                try { Directory.Move(backup,dest); }
-                catch { throw new IOException("Restore the original folder from\n"+backup); }
+        bool swapped = false;
+        if (existing) {
+            bool moved = false;
+            try {
+                Directory.Move(dest, backup);
+                moved = true;
+            } catch (Exception ex) {
+                if (!(ex is IOException || ex is UnauthorizedAccessException)) throw;
+                // Folder handle may be held open while WoW is running: back up and update files in place.
+                CopyDirectory(dest, backup);
+                var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var file in Directory.GetFiles(stage)) keep.Add(Path.GetFileName(file));
+                CopyDirectory(stage, dest);
+                foreach (var file in Directory.GetFiles(dest)) {
+                    if (!keep.Contains(Path.GetFileName(file))) {
+                        try { File.Delete(file); } catch (Exception) { }
+                    }
+                }
+                try { Directory.Delete(stage, true); } catch (Exception) { }
+                swapped = true;
             }
-            throw;
+            if (moved) {
+                try { Directory.Move(stage, dest); swapped = true; }
+                catch {
+                    try { Directory.Move(backup, dest); }
+                    catch { throw new IOException("Restore the original folder from\n"+backup); }
+                    throw;
+                }
+            }
         }
+        if (!swapped) Directory.Move(stage, dest);
         return existing ? backup : null;
     }
     [STAThread]
@@ -95,15 +144,17 @@ internal static class Swap {
                     if (!Valid(root)) root=Join(root,"_forever_");
                 }
             }
-            foreach(var p in Process.GetProcessesByName("Wow")) {
-                using(p) {
-                    if (String.Equals(p.MainModule.FileName,Join(root,"Wow.exe"),StringComparison.OrdinalIgnoreCase))
-                        throw new IOException("Close WoW Forever and run AuctionDB again.");
-                }
-            }
+            bool running=IsWowRunning(root);
             string backup=Install(root);
-            MessageBox.Show("AuctionDB installed. Open WoW and type /ah." +
-                (backup==null ? "" : "\n\nPrevious version saved in\n"+backup),Title);
+            string message;
+            if (running) {
+                message="AuctionDB " + (backup==null ? "installed" : "updated") + ". Run /reload in WoW and type /ah." +
+                    (backup==null ? "\n\n(If WoW doesn't detect the new addon after /reload, restart WoW once.)"
+                                  : "\n\n(If you don't see the update after /reload, restart WoW.)");
+            } else {
+                message="AuctionDB installed. Open WoW and type /ah.";
+            }
+            MessageBox.Show(message + (backup==null ? "" : "\n\nPrevious version saved in\n"+backup),Title);
         } catch(Exception e) { MessageBox.Show(e.Message,Title,MessageBoxButtons.OK,MessageBoxIcon.Error); }
     }
 }
