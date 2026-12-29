@@ -23,11 +23,16 @@ Before downgrading, use `/ahdb storage legacy` and exit immediately if the expor
 
 AHDB asks once per character whether to share prices. If you opt in without a guild, sharing starts when you join one. Change your choice in **/ahdb > Advanced** or use `/ahdb guild on` and `/ahdb guild off`.
 
-Anyone running RC4 or later with sharing on can contribute their latest faction AH scan. AHDB broadcasts item IDs, minimums, medians and quantities over the hidden guild addon channel. It never sends your hover activity, shopping lists or sales records. Everyone in the guild can receive the broadcasts.
+Guild members need RC5 for the new transfer format. AHDB shares item IDs, minimums, medians and quantities from your latest faction scan over the hidden guild addon channel. Everyone in the guild can receive those broadcasts. AHDB never shares hover activity, shopping lists or sales records.
 
-Use `/ahdb guild` to check progress. Transfers can take several minutes. You can close the AH and keep playing. AHDB requests missing packets and keeps the previous prices until a complete snapshot passes validation. Logging out interrupts a transfer. Completed snapshots survive reloads for up to 24 hours.
+Check progress with `/ahdb guild`. The first transfer is a compressed snapshot. If both clients have the same starting prices, the next scan can send just the changed fields and removed items. Otherwise AHDB sends a fresh snapshot. It checks the result before replacing your last good prices. Completed snapshots last up to 24 hours. RC4 caches lack a sender and are discarded on upgrade.
 
-The newer price wins for each item. **Guild AH** in tooltips and **G** beside the age in `/ah` mark guild prices. Shopping lists and crafting estimates use them too. Guildmates can supply inaccurate prices, so check listings before buying or selling. Your price history, neutral AH and suffix-specific prices stay separate. Turning sharing off or leaving the guild clears the cache.
+A **G** in the browser or **Guild AH** on a tooltip means the guild price is newer. Crafting costs and shopping lists use it too. Your own price history, suffix-specific gear and neutral AH stay separate. Only original scanners publish. Guildmates can report inaccurate prices, so check listings before trading.
+
+- **Scanning** skips automatic scans when a full personal scan or verified guild snapshot is under 10 minutes old. Choose 5, 10, 15, 30 minutes or always scan when ready. The server cooldown still applies to manual scans.
+- **Diagnostics** shows this session's transferred payload and the last received update. Transfers pause during combat and raids. AHDB sends more slowly in groups.
+- `/ahdb untrust <name>` removes that character from your trust list, blocks guild prices from them on this character and clears their current snapshot. Use `/ahdb blocked` and `/ahdb unblock <name>` to manage blocks. Older trusted whisper history has no source tags and remains in personal history.
+- Turning sharing off clears your guild cache. You can rejoin later without losing personal scans.
 
 ## Troubleshooting
 
@@ -35,8 +40,10 @@ Open Diagnostics in settings or run `/ahdb diagnostics`. Press Ctrl+C to copy th
 
 Normal keeps routine messages and errors. Detailed adds timings and storage details to the saved log. Developer also records internal events and prints debug output in chat. Use `/ahdb debug normal` to return to normal logging. Review `/ahdb bug raw` for private details before sharing. Use `/ahdb clearlog` to erase the log.
 
+Guild transfers use the bundled public-domain ChatThrottleLib v32 by Mikk.
+
 ## Build
 
-Run `python installer/package.py` to build the Forever ZIP in dist. On Windows run `python installer/build.py` for the installer and `installer/test.ps1` to test it in a temporary directory. Run the Lua 5.1 tests in tests from the repository root.
+Run `python installer/package.py` to build the Forever ZIP in dist. On Windows run `python installer/build.py` for the installer and `installer/test.ps1` to test it in a temporary directory. With Python and lupa installed, run `python tests/run.py` from the repository root. The tests emulate WoW compression with raw DEFLATE and Base64.
 
 The GitHub workflow builds artifacts on manual dispatch or version tags matching the TOC with a leading v. Attach the inner Forever ZIP to a release manually. Publishing and distribution project registration are separate steps.

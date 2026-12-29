@@ -196,7 +196,7 @@ ADB:On("AUCTION_HOUSE_SHOW", function(self)
   local key=self:HouseKey(self.house)
   if r and r.house==self.house and (r.phase=="retry" or r.phase=="fallback") then
     recover(self)
-  elseif self.db.autoScan and self:CanScan() then
+  elseif self.db.autoScan and self:CanScan() and not (self.MarketFresh and self:MarketFresh(self.house)) then
     self:Scan()
   elseif unfinished[key] then
     local ts = unfinished[key]

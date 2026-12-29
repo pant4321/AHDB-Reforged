@@ -98,6 +98,11 @@ function A:Diagnostics()
     p and ("Full: %d auctions, %d items in %.1fs (wait %.1fs)"):format(p.auctions or 0,p.items or 0,p.duration or 0,p.wait or 0) or "Full: no timing yet",
     b and ("Browse: %d pages in %.1fs, %d throttle waits"):format(b.pages or 0,b.seconds or 0,b.throttles or 0) or "Browse: no timing yet",
     "Recovery: "..(self.db.recovery and "auto" or "manual").."  /  "..(r and GetServerTime()-r.started<900 and "unfinished request" or "idle")}
+  local g=self.guildStats
+  if g then
+    lines[#lines+1]=("Guild this session: %.1f KiB sent, %.1f KiB received"):format(g.sent/1024,g.received/1024)
+    if g.last then lines[#lines+1]=g.last end
+  end
   return table.concat(lines,"\n")
 end
 

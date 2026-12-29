@@ -2,7 +2,7 @@
 ## Title: AHDB Reforged
 ## Notes: Full AH scans, price history graphs (Alt-click any item), vendor and AH prices in tooltips, warns before selling below vendor price (|cFF99E5FF/ahdb|r)
 ## Author: pant4321, MooreaTV
-## Version: 1.0.0-rc.4
+## Version: 1.0.0-rc.5
 ## DefaultState: Enabled
 ## LoadOnDemand: 0
 ## SavedVariables: AuctionDBForeverSaved
@@ -11,10 +11,12 @@
 ## X-OpenSource-License: LGPLv3
 ## X-OpenSource-Releases: https://github.com/pant4321/AHDB-Reforged/releases
 ## IconTexture: Interface\AddOns\AuctionDB\AuctionDB
+ChatThrottleLib.lua
 AuctionDB.lua
 Scan.lua
 History.lua
 Comm.lua
+CacheCodec.lua
 Guild.lua
 Live.lua
 Chat.lua

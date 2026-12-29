@@ -23,6 +23,7 @@ ADB.defaults = {
   debug = false, logLevel = "normal", scanSummary = true, shortcut = true,
   showHistory = true, showVendor = true, craftTips = true, craftClick = true,
   conservative = false, recovery = true,
+  freshMinutes = 10,
   autoScan = true, -- full scan when opening the AH (if not throttled)
   sellWarning = true, -- warn on the AH sell pages when the price nets less than a vendor pays
   recordScans = false, -- keep every auction of the last scans (AHDBapp format, see Record.lua)
@@ -284,7 +285,7 @@ end
 local groups = {
   common = {"market","shopping","sales","craft","guild","price","scan","options"},
   advanced = {"browse","totals","partial","progress","next","pause","resume","stoptotals",
-    "autoscan","tooltip","graph","live","trust","untrust","keepscans","unsellable","storage"},
+    "autoscan","tooltip","graph","live","trust","untrust","blocked","unblock","keepscans","unsellable","storage"},
   debug = {"diagnostics","debug","bug","clearlog","version"}
 }
 function ADB:Help(group)

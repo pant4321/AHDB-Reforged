@@ -53,6 +53,17 @@ local function pump()
     sending = false
     return
   end
+  if m.scope and ChatThrottleLib and ChatThrottleLib.version>=32 then
+    table.remove(queue,1)
+    local bulk=m[2]:sub(1,1)=="K"
+    local delay=SPACING
+    if bulk and IsInGroup and IsInGroup() then delay=0.5 end
+    ChatThrottleLib:SendAddonMessage("BULK",PREFIX,m[2],m[3],nil,"AHDBGuild",function(_,ok)
+      C_Timer.After(ok and delay or 1,pump)
+      if m.done then m.done(ok) end
+    end)
+    return
+  end
   local r
   if m[3] then
     r = C_ChatInfo.SendAddonMessage(PREFIX, m[2], m[3])
@@ -66,7 +77,7 @@ local function pump()
   table.remove(queue, 1)
   if not m[3] then lastSent[m[1]] = GetTime() end
   if r ~= Enum.SendAddonMessageResult.Success then ADB:Debug("message to %s not sent: %s", m[1], resultName(r)) end
-  if m.done then m.done() end
+  if m.done then m.done(r==Enum.SendAddonMessageResult.Success) end
   C_Timer.After(SPACING, pump)
 end
 
@@ -362,12 +373,13 @@ end, "trust [name] - trust a name or target, or list trusted characters")
 
 ADB:AddCommand("untrust", function(self, rest)
   local name = self.trusted[rest:lower()]
+  if rest=="" then return self:Print("Use /ahdb untrust <name>") end
+  if self.BlockGuild then self:BlockGuild(rest) end
   if not name then
-    self:Print("%s isn't trusted (/ahdb trust lists them)", rest)
     return
   end
   self.trusted[rest:lower()] = nil
   self.peers[name] = nil
   rest = name
   self:Print("%s no longer trusted", rest)
-end, "untrust <First Last> - stop sharing prices with that character")
+end, "untrust <First Last> - block their guild prices and remove trust")

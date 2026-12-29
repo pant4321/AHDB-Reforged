@@ -42,13 +42,17 @@ local function client(name,sv)
     C_Timer={After=function(delay,fn) timers[#timers+1]={at=now+math.max(.01,delay),fn=fn,owner=a} end},
     C_ChatInfo={SendAddonMessage=deliver},wipe=function(t) for k in pairs(t) do t[k]=nil end end
   },{__index=_G})
+  a.env=env
+  env.InCombatLockdown=function() return a.combat end
+  env.IsInRaid=function() return a.raid end
   a.char=env.AuctionDBForeverChar
   a.sv={houses={["rp Alliance"]=a.h}}
   function a:On(k,fn) self.events[k]=fn end
   function a:Listen(k,fn) self.listeners[k]=fn end
   function a:Fire(k,...) if self.listeners[k] then self.listeners[k](self,...) end end
-  function a:AddCommand() end
+  function a:AddCommand(k,fn) self[k..'Cmd']=fn end
   function a:Debug() end
+  function a:Print() end
   function a:Age(t) return tostring(now-t) end
   function a:PlayerHouse() return "Alliance" end
   function a:HouseKey(h) return "rp "..h end
@@ -63,7 +67,7 @@ local function client(name,sv)
     for i=1,n do self.h.items[i]=table.concat({ts,100+i,200+i,i},",") end
     self:Fire("SCAN_TOTALS",{house=self.h,ts=ts})
   end
-  for _,file in ipairs({"History","Comm","Guild"}) do
+  for _,file in ipairs({"History","Comm","CacheCodec","Guild"}) do
     setfenv(assert(loadfile("AuctionDB/"..file..".lua")),env)("AuctionDB",a)
   end
   a:Fire("LOGIN")
@@ -133,6 +137,56 @@ local expired=a.char.guildCache
 assert(expired and expired.ts==stamp)
 a:enable(false)
 b:enable(false)
+-- Exercise the asynchronous ChatThrottleLib path, preserving one outstanding send.
+local x,y=client("Seller"),client("Buyer")
+for _,v in ipairs({x,y}) do
+  v.guild="Guild2"
+  v.env.ChatThrottleLib={version=32,SendAddonMessage=function(_,priority,prefix,msg,ch,target,queue,cb)
+    assert(priority=="BULK" and ch=="GUILD")
+    v.env.C_Timer.After(.02,function() cb(nil,v.env.C_ChatInfo.SendAddonMessage(prefix,msg,ch)==0) end)
+  end}
+end
+local t=math.floor(now)
+x:scan(1500,t)
+x:enable(true)
+y:enable(true)
+advance(25)
+assert(y.char.guildCache and y.char.guildCache.name=="Seller")
+assert(y:MarketFresh("Alliance") and not y:MarketFresh("Neutral"))
+y.db.freshMinutes=0
+assert(not y:MarketFresh("Alliance"))
+y.db.freshMinutes=10
+local nextTS=math.floor(now)
+x.h.scans={{nextTS}}
+for i=1,1499 do x.h.items[i]=x.h.items[i]:gsub("^%d+",tostring(nextTS)) end
+x.h.items[1500]=nil
+x.h.items[123]=nextTS..",7,900,42"
+x.h.items[1600]=nextTS..",55,55,1"
+y.combat=true
+x:Fire("SCAN_DATA",{house=x.h,ts=nextTS})
+x:Fire("SCAN_TOTALS",{house=x.h,ts=nextTS})
+advance(15)
+assert(y.char.guildCache.ts==t)
+y.combat=false
+y.raid=true
+advance(8)
+assert(y.char.guildCache.ts==t)
+y.raid=false
+advance(10)
+assert(y.guildStats.last:match("^Delta"),y.guildStats.last)
+assert(y:LatestPrice(123,"Alliance")[2]==7 and y:LatestPrice(123,"Alliance")[4]==42)
+assert(not y:LatestPrice(1500,"Alliance") and y:LatestPrice(1600,"Alliance")[3]==55)
+assert(y:LatestPrice(100,"Alliance")[1]==nextTS)
+y:untrustCmd("sELLeR")
+assert(not y:MarketFresh("Alliance") and not y.char.guildCache)
+advance(85)
+assert(not y.char.guildCache)
+y:unblockCmd("Seller")
+advance(50)
+assert(y.char.guildCache and y.guildStats.last:match("^Full"))
+advance(600)
+assert(not y:MarketFresh("Alliance"))
+print("delta, block, throttle adapter, combat, raid and freshness checks passed")
 now=now+86401
 local late=client("Late",{guildPrices=true,guildCache=expired})
 late:enable(true)

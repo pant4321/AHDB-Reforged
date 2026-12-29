@@ -1,7 +1,7 @@
--- Protocol 2. Only a local full scan can be published. Received snapshots
+-- Protocol 3. Only a local full scan can be published. Received snapshots
 -- stay in the character file and are never relayed or merged into history.
 local _, A = ...
-local AGE, LEASE, WIDTH, MAX = 86400, 180, 196, 2048
+local AGE, LEASE, WIDTH, MAX = 86400, 180, 192, 2700
 local scope, market, house, offer, incoming, cached, sending
 local peers, generation, nextHello, nextRequest = {}, 0, 0, 0
 local build, announce, request
@@ -25,24 +25,24 @@ function A:GuildPrices(h)
   if cached and h==house and fresh(cached.ts) then return cached.rows end
 end
 
--- Independent packets contain whole base-36 rows. Checksum covers the exact
--- packet order and separators. Never decompress arbitrary addon messages.
-local function checksum(sum,text)
-  for i=1,#text do sum=(sum*31+text:byte(i))%2147483647 end
-  return sum
+local restoring,previous
+local stats={sent=0,received=0}
+A.guildStats=stats
+local function blocked(name,guid)
+  local t=AuctionDBForeverChar.blocked
+  return t and (t[name:lower()] or (guid and t[guid]))
 end
-local function packet(s,text)
-  if #text<1 or #text>WIDTH or text:find("[^a-z0-9,.]") then return false end
-  for row in (text.."."):gmatch("(.-)%.") do
-    local id,lo,med,qty=row:match("^(%w+),(%w+),(%w+),(%w+)$")
-    if not id or #row>35 then return false end
-    id,lo,med,qty=tonumber(id,36),tonumber(lo,36),tonumber(med,36),tonumber(qty,36)
-    if id<1 or id>9999999 or s.rows[id] or lo<1 or med<lo or med>1000000000000
-       or qty<1 or qty>1000000000 then return false end
-    s.rows[id]={s.ts,lo,med,qty}
-    s.count=s.count+1
+local roster
+A:On("GUILD_ROSTER_UPDATE",function() roster=nil end)
+local function rosterGUID(name)
+  if not GetGuildRosterInfo or not GetNumGuildMembers then return end
+  if roster then return roster[name] end
+  roster={}
+  for i=1,GetNumGuildMembers() do
+    local member,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,guid=GetGuildRosterInfo(i)
+    if member and type(guid)=="string" and guid~="" then roster[member]=guid end
   end
-  return true
+  return roster[name]
 end
 local function change(snapshot)
   cached=snapshot
@@ -51,29 +51,37 @@ end
 local function restore()
   local sv=AuctionDBForeverChar.guildCache
   if not sv then return end
-  if type(sv)~="table" or sv.scope~=scope or type(sv.ts)~="number" or not fresh(sv.ts)
-     or type(sv.data)~="string" or #sv.data>MAX*(WIDTH+1) or (sv.corrected~=0 and sv.corrected~=1) then
+  -- RC4 had no original sender. Never let an unattributed cache skip a scan.
+  if type(sv)~="table" or sv.version~=3 or sv.scope~=scope or type(sv.ts)~="number"
+     or not fresh(sv.ts) or type(sv.data)~="string" or #sv.data>MAX*WIDTH
+     or type(sv.name)~="string" or blocked(sv.name,sv.guid) then
     AuctionDBForeverChar.guildCache=nil
     return
   end
-  local s={ts=sv.ts,rows={},count=0,hash=sv.hash,corrected=sv.corrected}
-  local pos,sum=1,0
-  local function step()
-    if not scope or sv~=AuctionDBForeverChar.guildCache or sv.scope~=scope then return end
-    for _=1,12 do
-      if pos>#sv.data then
-        if sum==sv.hash and s.count>0 then change(s) else AuctionDBForeverChar.guildCache=nil end
-        return
-      end
-      local stop=sv.data:find("|",pos,true)
-      if not stop or not packet(s,sv.data:sub(pos,stop-1)) then AuctionDBForeverChar.guildCache=nil return end
-      sum=checksum(sum,sv.data:sub(pos,stop))
-      pos=stop+1
-    end
-    C_Timer.After(0,step)
-  end
-  step()
+  restoring=sv
+  A:CacheJob(function() return restoring==sv and scope==sv.scope end,function()
+    return A:DecodeMarket(sv.data,nil,sv.ts,sv.hash)
+  end,function(out)
+    restoring=nil
+    if not out then AuctionDBForeverChar.guildCache=nil return end
+    out.ts,out.name,out.guid,out.corrected=sv.ts,sv.name,sv.guid,sv.corrected or 0
+    change(out)
+  end)
 end
+
+function A:MarketFresh(h)
+  local limit=self.db.freshMinutes or 10
+  if limit<=0 then return false end
+  local history=self:SavedHouse(h)
+  local scan=history and history.scans[#history.scans]
+  local ts=scan and scan[1] or 0
+  if self:GuildPrices(h) then ts=math.max(ts,cached.ts) end
+  return fresh(ts) and GetServerTime()-ts<limit*60
+end
+local function paused()
+  return (InCombatLockdown and InCombatLockdown()) or (IsInRaid and IsInRaid())
+end
+local function length(data) return data and math.ceil(#data/WIDTH) or 0 end
 
 local function send(kind,data,done)
   if scope and current()==scope and #data<=230 then
@@ -84,54 +92,41 @@ announce=function(ask)
   if not scope then return end
   local s=offer
   nextHello=GetTime()+70
-  send("P",("2,%s,%d,%d,%d,%d,%d"):format(market,s and s.ts or 0,s and s.hash or 0,
-    s and #s.parts or 0,s and s.corrected or 0,ask and 1 or 0))
+  send("P",("3,%s,%d,%d,%d,%d,%d,%d,%d"):format(market,s and s.ts or 0,s and s.hash or 0,
+    s and length(s.data) or 0,s and s.corrected or 0,ask and 1 or 0,s and s.base or 0,s and length(s.delta) or 0))
 end
 
--- Yield between batches so neither encoding nor loading holds up the AH.
 build=function(corrected)
   generation=generation+1
-  local gen=generation
-  local ts=localScan()
+  local gen,ts=generation,localScan()
   if ts==0 then return end
   local h=A:SavedHouse(house)
-  local ids={}
-  for id in pairs(h.items) do if type(id)=="number" then ids[#ids+1]=id end end
-  table.sort(ids)
-  local s={ts=ts,hash=0,parts={},corrected=corrected or 0}
-  local pos,buf=1,""
-  local function flush()
-    s.parts[#s.parts+1]=buf
-    s.hash=checksum(s.hash,buf.."|")
-    buf=""
-  end
-  local function step()
-    if generation~=gen or not scope or ts~=localScan() then return end
-    for i=pos,math.min(pos+199,#ids) do
-      local id=ids[i]
-      local p=A:LastPrice(id,house)
-      if p and p[1]==ts and p[2]>0 and p[3]>=p[2] and p[4]>0 then
-        local row=table.concat({A.B36(id),A.B36(p[2]),A.B36(p[3]),A.B36(p[4])},",")
-        if #buf+#row+1>WIDTH then flush() end
-        buf=buf=="" and row or buf.."."..row
+  local base=offer or previous
+  if cached and (not base or cached.ts>base.ts) then base=cached end
+  A:CacheJob(function() return generation==gen and scope and ts==localScan() end,function()
+    local rows,i={},0
+    for id in pairs(h.items) do
+      if type(id)=="number" then
+        local p=A:LastPrice(id,house)
+        if p and p[1]==ts and p[2]>0 and p[3]>=p[2] and p[4]>0 then rows[id]=p end
       end
+      i=i+1
+      if i%250==0 then coroutine.yield() end
     end
-    pos=pos+200
-    if pos<=#ids then C_Timer.After(0,step) return end
-    if buf~="" then flush() end
-    if #s.parts<1 or #s.parts>MAX then return end
-    if offer and offer.ts==s.ts and offer.hash==s.hash then return end
-    offer=s
-    sending=nil
+    return A:EncodeMarket(rows,base)
+  end,function(s)
+    if not s or length(s.data)>MAX or (offer and offer.ts==ts and offer.hash==s.hash) then return end
+    s.ts,s.corrected=ts,corrected or 0
+    offer,sending,previous=s,nil,nil
     announce(false)
-  end
-  step()
+  end)
 end
 
 local function sync()
   local key=current()
   if scope==key then return end
   generation=generation+1
+  restoring,previous,roster=nil,nil,nil
   scope,peers,offer,incoming,sending=key,{},nil,nil,nil
   nextRequest=0
   if cached then change(nil) end
@@ -148,37 +143,44 @@ end
 
 -- Pull consecutive windows. Everyone listening can use the same broadcast.
 -- Only one bulk packet is queued at a time alongside ordinary addon traffic.
-local function publish(first,last)
+local function publish(first,last,base,data)
   local s=offer
-  local job={pos=first,last=last}
+  local job={pos=first,last=last,n=length(data)}
   sending=job
   local function pump()
     if sending~=job or s~=offer or not fresh(s.ts) or job.pos>job.last then
       if sending==job then sending=nil end
       return
     end
+    if paused() then sending=nil return end
     local i=job.pos
     job.pos=i+1
-    send("K",("%d,%d,%d,%s"):format(s.ts,s.hash,i,s.parts[i]),pump)
+    local part=data:sub((i-1)*WIDTH+1,i*WIDTH)
+    send("K",("%d,%d,%d,%d,%s"):format(s.ts,s.hash,base,i,part),function(ok)
+      if ok then stats.sent=stats.sent+#part end
+      pump()
+    end)
   end
   pump()
 end
 local function listen(kind,fn)
   A:OnGroupMessage(kind,function(_,sender,channel,payload)
-    if channel=="GUILD" and scope and scope==current() and sender~=A.myName and #payload<=230 then
+    if channel=="GUILD" and scope and scope==current() and sender~=A.myName and not blocked(sender) and #payload<=230 then
       fn(sender,payload)
     end
   end)
 end
 local helloPending
 listen("P",function(sender,payload)
-  local key,ts,hash,n,corrected,ask=payload:match("^2,([^,]+),(%d+),(%d+),(%d+),([01]),([01])$")
+  local key,ts,hash,n,corrected,ask,base,dn=payload:match("^3,([^,]+),(%d+),(%d+),(%d+),([01]),([01]),(%d+),(%d+)$")
   if key~=market then return end
-  ts,hash,n,corrected=tonumber(ts),tonumber(hash),tonumber(n),tonumber(corrected)
-  if hash>2147483646 or n>MAX or (ts~=0 and (not fresh(ts) or n<1)) then return end
+  ts,hash,n,corrected,base,dn=tonumber(ts),tonumber(hash),tonumber(n),tonumber(corrected),tonumber(base),tonumber(dn)
+  if hash>2147483647 or n>MAX or dn>n or base>2147483647 or (ts~=0 and (not fresh(ts) or n<1)) then return end
   local prior=peers[sender]
-  peers[sender]={name=sender,ts=ts,hash=hash,n=n,corrected=corrected,expires=GetTime()+LEASE,
-    blocked=prior and prior.hash==hash and prior.blocked or nil}
+  local guid=prior and prior.guid or rosterGUID(sender)
+  if blocked(sender,guid) then return end
+  peers[sender]={name=sender,guid=guid,ts=ts,hash=hash,n=n,base=base,dn=dn,corrected=corrected,expires=GetTime()+LEASE,
+    full=prior and prior.hash==hash and prior.full,blocked=prior and prior.hash==hash and prior.blocked or nil}
   if ask=="1" and not helloPending then
     helloPending=true
     C_Timer.After(math.max(0,nextHello-58-GetTime())+math.random()*3,function()
@@ -189,15 +191,17 @@ listen("P",function(sender,payload)
 end)
 
 listen("D",function(sender,payload)
-  local name,ts,hash,first,last=payload:match("^([^,]+),(%d+),(%d+),(%d+),(%d+)$")
-  if not name or not peers[sender] or peers[sender].expires<=GetTime() then return end
-  first,last=tonumber(first),tonumber(last)
-  if incoming and name==incoming.name and tonumber(hash)==incoming.hash and first==incoming.missing and last>=first and last<=incoming.n then
+  local name,ts,hash,base,first,last=payload:match("^([^,]+),(%d+),(%d+),(%d+),(%d+),(%d+)$")
+  if not name or paused() or not peers[sender] or peers[sender].expires<=GetTime() then return end
+  first,last,base=tonumber(first),tonumber(last),tonumber(base)
+  if incoming and name==incoming.name and tonumber(hash)==incoming.hash and base==incoming.baseID
+      and first==incoming.missing and last>=first and last<=incoming.n then
     nextRequest=GetTime()+4
   end
-  if name~=A.myName or not offer or sending or tonumber(ts)~=offer.ts or tonumber(hash)~=offer.hash
-     or first<1 or last<first or last-first>=48 or last>#offer.parts then return end
-  publish(first,last)
+  if name~=A.myName or not offer or sending or tonumber(ts)~=offer.ts or tonumber(hash)~=offer.hash then return end
+  local data=base==0 and offer.data or base==offer.base and offer.delta
+  if not data or first<1 or last<first or last-first>=48 or last>length(data) then return end
+  publish(first,last,base,data)
 end)
 
 local function wanted(p)
@@ -205,6 +209,7 @@ local function wanted(p)
   return not cached or p.ts>cached.ts or (p.ts==cached.ts and p.corrected>cached.corrected and p.hash~=cached.hash)
 end
 request=function()
+  if paused() or restoring or (incoming and incoming.decoding) then return end
   local now=GetTime()
   local best
   for name,p in pairs(peers) do
@@ -215,48 +220,67 @@ request=function()
   end
   if not best then incoming=nil return end
   local s=incoming
-  if not s or s.name~=best.name or s.hash~=best.hash or s.ts~=best.ts or s.n~=best.n then
-    s={name=best.name,ts=best.ts,hash=best.hash,n=best.n,corrected=best.corrected,
-       rows={},parts={},count=0,got=0,missing=1,attempts=0,sum=0}
+  if not s or s.name~=best.name or s.hash~=best.hash or s.ts~=best.ts then
+    local base
+    if not best.full and best.dn>0 and best.base~=0 then
+      if cached and cached.hash==best.base then base=cached
+      elseif offer and offer.hash==best.base then base=offer end
+    end
+    s={name=best.name,guid=best.guid,ts=best.ts,hash=best.hash,n=base and best.dn or best.n,
+       corrected=best.corrected,base=base,baseID=base and base.hash or 0,started=now,
+       parts={},got=0,missing=1,attempts=0}
     incoming=s
-    nextRequest=now+math.random()*2
+    nextRequest=now+math.random()
     return
   end
   if now<nextRequest then return end
-  if s.attempts>=4 then best.blocked=now+60 incoming=nil return end
+  if s.attempts>=4 then
+    if s.base then best.full=true else best.blocked=now+60 end
+    incoming=nil
+    return
+  end
   local last=math.min(s.n,s.missing+47)
   while last>s.missing and s.parts[last] do last=last-1 end
   s.attempts=s.attempts+1
   nextRequest=now+6
-  send("D",("%s,%d,%d,%d,%d"):format(s.name,s.ts,s.hash,s.missing,last))
+  send("D",("%s,%d,%d,%d,%d,%d"):format(s.name,s.ts,s.hash,s.baseID,s.missing,last))
 end
 
 listen("K",function(sender,payload)
   local s=incoming
-  if not s or sender~=s.name or not wanted(s) then return end
-  local ts,hash,i,data=payload:match("^(%d+),(%d+),(%d+),(.+)$")
+  if paused() or not s or s.decoding or sender~=s.name or not wanted(s) then return end
+  local ts,hash,base,i,data=payload:match("^(%d+),(%d+),(%d+),(%d+),(.+)$")
   i=tonumber(i)
-  if tonumber(ts)~=s.ts or tonumber(hash)~=s.hash or i<1 or i>s.n or s.parts[i] then return end
+  if tonumber(ts)~=s.ts or tonumber(hash)~=s.hash or tonumber(base)~=s.baseID or i<1 or i>s.n or s.parts[i] then return end
   local function reject()
-    if peers[sender] then peers[sender].blocked=GetTime()+60 end
+    if peers[sender] then
+      if s.base then peers[sender].full=true else peers[sender].blocked=GetTime()+60 end
+    end
     incoming=nil
   end
-  if not packet(s,data) then reject() return end
-  s.parts[i]=data.."|"
+  if #data>WIDTH or (i<s.n and #data~=WIDTH) or data:find("[^%w%./+=]") then reject() return end
+  stats.received=stats.received+#data
+  s.parts[i]=data
   s.got=s.got+1
   s.attempts=0
-  while s.parts[s.missing] do
-    s.sum=checksum(s.sum,s.parts[s.missing])
-    s.missing=s.missing+1
-  end
-  nextRequest=GetTime()+((i%48==0 or i==s.n) and math.random() or 3)
+  while s.parts[s.missing] do s.missing=s.missing+1 end
+  nextRequest=GetTime()+((i%48==0 or i==s.n) and math.random()*0.4 or 2)
   if s.got~=s.n then return end
-  if s.sum~=s.hash then reject() return end
+  s.decoding=true
   local raw=table.concat(s.parts)
-  AuctionDBForeverChar.guildCache={scope=scope,ts=s.ts,hash=s.hash,data=raw,corrected=s.corrected}
-  incoming=nil
-  s.parts=nil
-  change(s)
+  A:CacheJob(function() return incoming==s end,function()
+    return A:DecodeMarket(raw,s.base,s.ts,s.hash)
+  end,function(out)
+    if not out then reject() return end
+    incoming=nil
+    s.guid=s.guid or rosterGUID(sender)
+    if current()~=scope or blocked(sender,s.guid) or not wanted(s) then return end
+    out.ts,out.corrected,out.name,out.guid=s.ts,s.corrected,s.name,s.guid
+    AuctionDBForeverChar.guildCache={version=3,scope=scope,ts=s.ts,hash=s.hash,data=out.data,
+      corrected=s.corrected,name=sender,guid=s.guid}
+    stats.last=("%s  %.1f KiB in %.1fs"):format(s.base and "Delta" or "Full",#raw/1024,GetTime()-s.started)
+    change(out)
+  end)
 end)
 
 local function upkeep()
@@ -279,6 +303,7 @@ A:Listen("OPTION_CHANGED",function(_,key)
 end)
 A:Listen("SCAN_DATA",function(_,e)
   if scope and e.house==A:SavedHouse(house) then
+    previous=offer
     offer,sending,incoming=nil,nil,nil
     local ts=e.ts
     -- Give the commodity pass time to finish before sending a whole snapshot.
@@ -308,7 +333,9 @@ function A:GuildStatus()
   local status=("%d guildmate%s sharing"):format(count,count==1 and "" or "s")
   local detail=cached and ("%d items, %s ago"):format(cached.count,self:Age(cached.ts)) or "No guild prices saved"
   if incoming then detail=("Receiving prices  %d%%"):format(100*incoming.got/incoming.n)
-  elseif sending then detail=("Sharing prices  %d%%"):format(100*(sending.pos-1)/#offer.parts) end
+  elseif sending then detail=("Sharing prices  %d%%"):format(100*(sending.pos-1)/sending.n) end
+  if paused() then detail="Sync paused in combat or raid" end
+  if cached and not incoming and not sending and not paused() then detail=detail.." from "..cached.name end
   return status,detail
 end
 A:AddCommand("guild",function(self,rest)
@@ -321,3 +348,42 @@ A:AddCommand("guild",function(self,rest)
   local status,detail=self:GuildStatus()
   self:Print("Guild prices   "..status..(detail and "   "..detail or ""))
 end,"guild [on|off] - share prices or check guild status")
+
+-- Only server-attributed guild senders can supply a snapshot. No forwarding.
+function A:BlockGuild(name)
+  local t=AuctionDBForeverChar.blocked or {}
+  AuctionDBForeverChar.blocked=t
+  local lower=name:lower()
+  local guid
+  for sender,p in pairs(peers) do
+    if sender:lower()==lower then guid=p.guid peers[sender]=nil end
+  end
+  local saved=AuctionDBForeverChar.guildCache
+  if saved and saved.name and saved.name:lower()==lower then guid=guid or saved.guid end
+  t[lower]=guid or t[lower] or true
+  if guid then t[guid]=true end
+  if saved and saved.name and blocked(saved.name,saved.guid) then
+    restoring=nil
+    AuctionDBForeverChar.guildCache=nil
+    change(nil)
+  end
+  if incoming and (blocked(incoming.name,incoming.guid) or incoming.base) then incoming=nil end
+  self:Print("Blocked guild prices from %s",name)
+end
+A:AddCommand("unblock",function(self,name)
+  local t=AuctionDBForeverChar.blocked or {}
+  local key=name:lower()
+  if not t[key] then return self:Print("Use /ahdb blocked to check names") end
+  if type(t[key])=="string" then t[t[key]]=nil end
+  t[key]=nil
+  self:Print("Unblocked %s",name)
+  announce(true)
+end,"unblock <name> - allow guild prices again")
+A:AddCommand("blocked",function(self)
+  local names={}
+  for key in pairs(AuctionDBForeverChar.blocked or {}) do
+    if key==key:lower() then names[#names+1]=key end
+  end
+  table.sort(names)
+  self:Print("Blocked guild prices: %s",#names>0 and table.concat(names,", ") or "none")
+end,"blocked - list blocked guild contributors")

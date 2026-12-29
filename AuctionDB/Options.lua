@@ -76,8 +76,9 @@ local function build()
       end)
 
     end
-    local choice
+    local choice,freshness
     if name=="Scanning" then
+      freshness=cycle(241,function() return A.db.freshMinutes end,{10,15,30,0,5},function(v) A:SetOption("freshMinutes",v) end)
       choice=cycle(205,function() return A.db.scanWait end,{1,2,3,4,5,6},function(v) A:SetOption("scanWait",v) end)
     elseif name=="Shopping" then
       choice=cycle(42,function() return A:TrackerMode() end,{"Off","AH only","Always"},
@@ -104,7 +105,10 @@ local function build()
         info:SetText(A:Diagnostics())
         choice:SetText("Logging   "..A.db.logLevel)
       elseif name=="Shopping" then choice:SetText("Tracker   "..A:TrackerMode())
-      elseif name=="Scanning" then choice:SetText("Full scan timeout   "..A.db.scanWait.." min")
+      elseif name=="Scanning" then
+        local mins=A.db.freshMinutes
+        freshness:SetText(mins==0 and "Always scan when ready" or "Skip scans newer than "..mins.." min")
+        choice:SetText("Full scan timeout   "..A.db.scanWait.." min")
       elseif name=="Advanced" then
         local status,latest=A:GuildStatus()
         info:SetText("|cffffd100Guild prices|r   "..status..(latest and "\n"..latest or "")..
