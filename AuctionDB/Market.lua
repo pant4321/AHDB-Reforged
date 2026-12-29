@@ -1,6 +1,23 @@
 -- Saved market browser. No auction queries.
 local _, A = ...
 local win
+-- Keep names and ordering across opens. Prices stay in the authoritative history.
+local cache
+local function price(row)
+  local p=A:LastPrice(row.id,cache.house)
+  row.ts,row.qty=p and p[1],p and p[4]
+  row.price=p and p[2]>0 and p[2] or nil
+  row.median=p and p[3]>0 and p[3] or nil
+end
+local function describe(r)
+  if r.loaded or cache.pending[r.id] then return end
+  local name,_,q,_,_,class,_,_,_,icon=C_Item.GetItemInfo(r.id)
+  if name then
+    r.name,r.lower,r.quality,r.class,r.icon,r.loaded=name,name:lower(),q,class,icon,true
+  else
+    cache.pending[r.id]=r
+  end
+end
 local modes={"Market","Sales","Professions"}
 local columns={
   {{"Item","name"},{"Minimum","price"},{"Median","median"},{"Supply","qty"},{"Age","ts"}},
@@ -44,6 +61,7 @@ local function paint(f)
     if b.item~=r and GameTooltip:IsOwned(b) then GameTooltip:Hide() end
     b.item=r
     if r then
+      if f.mode==1 then describe(r) price(r) end
       b.icon:SetTexture(r.icon or (r.id and C_Item.GetItemIconByID(r.id)) or 134400)
       local q=r.quality and ITEM_QUALITY_COLORS[r.quality]
       b.name:SetTextColor(q and q.r or 1,q and q.g or .93,q and q.b or .78)
@@ -59,28 +77,37 @@ end
 local function filter(f,reset)
   if reset then f.page=1 end
   local query=f.search:GetText():lower()
-  local matches={}
+  local k,desc=f.sort,f.desc
+  local market=f.mode==1 and cache
+  local direct=market and query=="" and not f.class and not f.quality and k=="name" and not desc
+  local matches=direct and f.items or {}
   f.net=0
-  for _,r in ipairs(f.items) do
-    if (not f.class or r.class==f.class) and (not f.quality or r.quality==f.quality)
-       and (query=="" or r.name:lower():find(query,1,true) or tostring(r.id)==query) then
-      matches[#matches+1]=r
-      f.net=f.net+(r.net or 0)
+  if not direct then
+    for _,r in ipairs(f.items) do
+      if (not f.class or r.class==f.class) and (not f.quality or r.quality==f.quality)
+         and (query=="" or (r.lower or r.name:lower()):find(query,1,true) or tostring(r.id)==query) then
+        if market and k~="name" then price(r) end
+        matches[#matches+1]=r
+        f.net=f.net+(r.net or 0)
+      end
     end
   end
-  local k,desc=f.sort,f.desc
-  table.sort(matches,function(a,b)
-    local x,y=a[k],b[k]
-    if x==y then
-      if k=="tier" and a.price~=b.price then return (a.price or math.huge)<(b.price or math.huge) end
-      if a.name==b.name then return (a.id or 0)<(b.id or 0) end
-      return a.name<b.name
-    end
-    if x==nil then return false end
-    if y==nil then return true end
-    if desc then return x>y end
-    return x<y
-  end)
+  if (not direct and not (market and cache.sorted and k=="name" and not desc))
+    or (direct and not cache.sorted and not f.loading) then
+    table.sort(matches,function(a,b)
+      local x,y=a[k],b[k]
+      if x==y then
+        if k=="tier" and a.price~=b.price then return (a.price or math.huge)<(b.price or math.huge) end
+        if a.name==b.name then return (a.id or 0)<(b.id or 0) end
+        return a.name<b.name
+      end
+      if x==nil then return false end
+      if y==nil then return true end
+      if desc then return x>y end
+      return x<y
+    end)
+    if direct then cache.sorted=true end
+  end
   f.matches=matches
   for i,h in ipairs(f.headers) do
     local col=columns[f.mode][i]
@@ -95,49 +122,48 @@ end
 local function index(f)
   local house=A:PlayerHouse()
   local h=A:SavedHouse(house)
-  if not h then return end
-  local ids,seen={},{}
-  for _,source in ipairs({h.items,h.daily}) do
-    for id in pairs(source) do
-      if type(id)=="number" and not seen[id] then
-        ids[#ids+1]=id
-        seen[id]=true
+  if not h then cache=nil return end
+  if not cache or cache.house~=house or cache.dirty then
+    local previous=cache and cache.house==house and cache.lookup or {}
+    local rows,lookup={},{}
+    for _,source in ipairs({h.items,h.daily}) do
+      for id in pairs(source) do
+        if type(id)=="number" and not lookup[id] then
+          local row=previous[id] or {id=id,name="#"..id}
+          rows[#rows+1]=row
+          lookup[id]=row
+        end
       end
     end
+    cache={house=house,items=rows,lookup=lookup,pending={},cursor=1}
   end
+  f.items=cache.items
+  if cache.cursor>#f.items then return end
   local generation=f.generation
-  local i=1
+  f.loading=true
   local function batch()
     if not f:IsShown() or generation~=f.generation then return end
-    local last=math.min(#ids,i+119)
-    for j=i,last do
-      local id=ids[j]
-      local p=A:LastPrice(id,house)
-      if p then
-        local name,link,q,_,_,class,_,_,_,icon=C_Item.GetItemInfo(id)
-        local row={id=id,ts=p[1],price=p[2]>0 and p[2] or nil,median=p[3]>0 and p[3] or nil,
-          qty=p[4],name=name or ("#"..id),link=link,quality=q,class=class,icon=icon}
-        f.items[#f.items+1]=row
-        if not name then f.pending[id]=row end
-      end
+    local start=debugprofilestop()
+    local limit=math.min(#f.items,cache.cursor+39)
+    while cache.cursor<=limit do
+      describe(f.items[cache.cursor])
+      cache.cursor=cache.cursor+1
+      if debugprofilestop()-start>=1 then break end
     end
-    i=last+1
-    if i<=#ids then
-      if i==121 then filter(f,false) end
+    if cache.cursor<=#f.items then
       C_Timer.After(0,batch)
     else
       f.loading=false
       filter(f,false)
     end
   end
-  f.loading=true
   C_Timer.After(0,batch)
 end
 local function selectMode(f,mode,keep)
   f.generation=f.generation+1
   f.loading=false
   f.mode=mode
-  f.items,f.pending={},{}
+  f.items={}
   if not keep then
     f.sort=({"name","ts","tier"})[mode]
     f.desc=mode==2
@@ -293,22 +319,27 @@ SLASH_AHDBMARKET1="/ah"
 SlashCmdList.AHDBMARKET=function() A:ToggleMarket() end
 A:AddCommand("market",function() A:ToggleMarket() end,"market - saved auction prices")
 local function refresh()
+  if cache then cache.dirty=true end
   if win and win:IsShown() and win.mode==1 then selectMode(win,1,true) end
 end
 A:Listen("SCAN_DATA",refresh)
 A:Listen("SCAN_TOTALS",refresh)
+A:Listen("HISTORY_MERGED",function(_,id,house)
+  if cache and cache.house==house and not cache.lookup[id] then cache.dirty=true end
+end)
 A:On("GET_ITEM_INFO_RECEIVED",function(_,id,ok)
-  if not ok or not win or not win:IsShown() or win.mode~=1 then return end
-  local r=win.pending[id]
+  if not cache then return end
+  local r=cache.pending[id]
   if not r then return end
-  win.pending[id]=nil
-  local name,link,q,_,_,class,_,_,_,icon=C_Item.GetItemInfo(id)
-  if not name then return end
-  r.name,r.link,r.quality,r.class,r.icon=name,link,q,class,icon
-  if win.loading or win.refreshing then return end
+  cache.pending[id]=nil
+  if not ok then return end
+  describe(r)
+  if not r.loaded then return end
+  cache.sorted=false
+  if not win:IsShown() or win.mode~=1 or win.loading or win.refreshing then return end
   win.refreshing=true
-  C_Timer.After(.4,function()
+  C_Timer.After(1,function()
     win.refreshing=nil
-    if win:IsShown() and win.mode==1 then filter(win,false) end
+    if win:IsShown() and win.mode==1 and not win.loading then filter(win,false) end
   end)
 end)
