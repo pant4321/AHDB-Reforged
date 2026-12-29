@@ -282,7 +282,7 @@ function ADB:AddCommand(name, fn, help)
 end
 
 local groups = {
-  common = {"market","shopping","sales","craft","price","scan","options"},
+  common = {"market","shopping","sales","craft","guild","price","scan","options"},
   advanced = {"browse","totals","partial","progress","next","pause","resume","stoptotals",
     "autoscan","tooltip","graph","live","trust","untrust","keepscans","unsellable","storage"},
   debug = {"diagnostics","debug","bug","clearlog","version"}

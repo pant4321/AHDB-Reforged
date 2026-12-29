@@ -45,6 +45,10 @@ end
 
 local function pump()
   local m = queue[1]
+  while m and m.scope and not ADB:GuildSendAllowed(m.scope,not m[3] and m[1]) do
+    table.remove(queue,1)
+    m=queue[1]
+  end
   if not m then
     sending = false
     return
@@ -66,10 +70,10 @@ local function pump()
 end
 
 -- what: for the debug log
-function ADB:Send(to, kind, id, payload, what)
+function ADB:Send(to, kind, id, payload, what, scope)
   local n = math.max(1, math.ceil(#payload / PART))
   for i = 1, n do
-    queue[#queue + 1] = {to, ("%s;%s;%d/%d;%s"):format(kind, id, i, n, payload:sub((i - 1) * PART + 1, i * PART))}
+    queue[#queue + 1] = {to, ("%s;%s;%d/%d;%s"):format(kind, id, i, n, payload:sub((i - 1) * PART + 1, i * PART)), scope=scope}
   end
   self:Debug("to %s: %s%s", to, what or kind, n > 1 and (" (%d messages)"):format(n) or "")
   if not sending then
@@ -79,8 +83,8 @@ function ADB:Send(to, kind, id, payload, what)
 end
 
 -- One short message on a party / raid / guild channel.
-function ADB:SendGroup(channel, kind, payload, what)
-  queue[#queue + 1] = {channel, ("%s;0;1/1;%s"):format(kind, payload), channel}
+function ADB:SendGroup(channel, kind, payload, what, scope)
+  queue[#queue + 1] = {channel, ("%s;0;1/1;%s"):format(kind, payload), channel, scope=scope}
   self:Debug("to %s: %s", channel, what or kind)
   if not sending then
     sending = true
@@ -97,6 +101,10 @@ ADB:On("CHAT_MSG_ADDON", function(self, prefix, text, channel, sender)
   if channel ~= "WHISPER" then
     local fn = groupHandlers[kind]
     if fn and sender ~= self.myName then fn(self, sender, channel, payload) end
+    return
+  end
+  if kind=="U" or kind=="V" then
+    if i=="1" and n=="1" then self:GuildMessage(sender,kind,id,payload) end
     return
   end
   local lname = sender:lower()

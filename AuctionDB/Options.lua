@@ -9,13 +9,13 @@ local sections = {
   {"Shopping"},
   {"Professions", {"craftTips","Show crafting cost and minimum price"}, {"craftClick","Right-click to add to shopping list"}},
   {"Data", {"recordScans","Keep raw auction records (uses more space)"}},
-  {"Advanced", {"chatAnswers","Answer chat price requests"}, {"askPeers","Request prices from trusted characters"},
+  {"Advanced", {"guildPrices","Share guild tooltip prices (this character)"}, {"chatAnswers","Answer chat price requests"}, {"askPeers","Request prices from trusted characters"},
     {"answerLive","Run live searches for trusted characters"}},
   {"Diagnostics"}
 }
 
 function A:SetOption(key,value)
-  self.db[key]=value
+  if key=="guildPrices" then AuctionDBForeverChar.guildPrices=value else self.db[key]=value end
   if key=="logLevel" then self.db.debug=value=="developer" end
   self:Fire("OPTION_CHANGED",key)
 end
@@ -90,12 +90,17 @@ local function build()
       label(page,0,285):SetText("Raw logs may include character names.")
     end
     function page.refresh()
-      for key,c in pairs(checks) do c:SetChecked(A.db[key]) end
+      for key,c in pairs(checks) do
+        local settings=key=="guildPrices" and AuctionDBForeverChar or A.db
+        c:SetChecked(settings[key] or false)
+      end
       if name=="Diagnostics" then
         info:SetText(A:Diagnostics())
         choice:SetText("Logging   "..A.db.logLevel)
       elseif name=="Shopping" then choice:SetText("Tracker   "..A:TrackerMode())
       elseif name=="Scanning" then choice:SetText("Full scan timeout   "..A.db.scanWait.." min")
+      elseif name=="Advanced" then
+        info:SetText("Guild prices share scan times with your guild and exchange hovered item IDs and prices by addon whisper. /ahdb guild shows status.")
       elseif name=="Data" then info:SetText(A:StorageSummary())
       elseif name=="General" then info:SetText("/ahreforged opens the database.   /ahdb help lists commands.") end
     end
