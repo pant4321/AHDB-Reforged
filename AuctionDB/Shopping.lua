@@ -7,8 +7,12 @@ local function book()
   local db=char.shopping
   return db,db.lists[db.active]
 end
+local function lookup(id)
+  local name=C_Item.GetItemInfo(id)
+  return name or (C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
+end
 local function itemName(id)
-  return C_Item.GetItemInfo(id) or ("#"..id)
+  return lookup(id) or ("#"..id)
 end
 local function snapshot(list)
   local rows,total,unknown={},0,false
@@ -26,7 +30,7 @@ end
 local function search(id)
   local ah=AuctionHouseFrame
   if not A.ahOpen or not ah then return A:Print("Open the auction house to search.") end
-  local name=C_Item.GetItemInfo(id)
+  local name=lookup(id)
   if not name then return A:Print("Item name is still loading.") end
   local bar=ah.SearchBar
   if not (bar and bar.SetSearchText and bar.StartSearch) then return A:Print("Auction search unavailable.") end
@@ -38,43 +42,67 @@ local function search(id)
 end
 
 -- Only exact matches. Resolve all lines before applying the import.
+local function clean(s)
+  return (s:gsub("\194\160"," "):gsub("\226\128\175"," "):gsub("\226\128\139","")
+    :gsub("\239\187\191",""):gsub("%s+"," "):match("^%s*(.-)%s*$"))
+end
+local function names()
+  local sv=A.sv
+  sv.shoppingNames=sv.shoppingNames or {}
+  local locale=GetLocale()
+  sv.shoppingNames[locale]=sv.shoppingNames[locale] or {}
+  return sv.shoppingNames[locale]
+end
+function A:RememberShoppingItem(id,name)
+  if name and self.sv then names()[name:lower()]=id end
+end
 local function parse(raw)
-  local counts={}
+  local counts,original={},{}
+  raw=raw:gsub("\226\128\168","\n"):gsub("\226\128\169","\n")
+  -- Some clipboard paths flatten a multiline list into a single line.
+  if raw:match("^%s*%d+%s") and not raw:find("[\r\n]") then
+    raw=raw:gsub("(%a)%s+(%d+%s+%a)","%1\n%2")
+  end
   for line in raw:gmatch("[^\r\n]+") do
-    line=line:match("^%s*(.-)%s*$")
+    line=clean(line):gsub("\195\151","x")
     if line~="" then
-      local n,name=line:match("^(%d+)%s+(.+)$")
+      local n,name=line:match("^(%d+)%s*[xX]%s+(.+)$")
+      if not n then n,name=line:match("^(%d+)%s+(.+)$") end
+      if not n then name,n=line:match("^(.+)%s+[xX]%s*(%d+)$") end
       if not n then n,name="1",line end
       n=tonumber(n)
       if n<1 or n>999999 then return nil,"Invalid quantity" end
-      name=name:lower()
-      counts[name]=(counts[name] or 0)+n
+      name=name:match("^%[(.+)%]$") or name
+      local k=name:lower()
+      original[k]=name
+      counts[k]=(counts[k] or 0)+n
     end
   end
   if not next(counts) then return nil,"Enter an item" end
-  return counts
+  return counts,nil,original
 end
 local function add(list,amounts)
   for id,qty in pairs(amounts) do list.items[id]=(list.items[id] or 0)+qty end
 end
 local function import(raw,done)
-  local counts,err=parse(raw)
+  local counts,err,original=parse(raw)
   if not counts then return done(nil,err) end
   local batch,missing={},{}
+  local saved=names()
   local function take(id,name)
     if not name then return end
-    local k=name:lower()
+    local k=clean(name):lower()
     if counts[k] then
       batch[id]=(batch[id] or 0)+counts[k]
       counts[k]=nil
     end
   end
   for name in pairs(counts) do
-    local id=tonumber(name:match("^#?(%d+)$")) or tonumber(name:match("|hitem:(%d+)"))
+    local id=saved[name] or tonumber(name:match("^#?(%d+)$")) or tonumber(name:match("|hitem:(%d+)"))
     if id and id>0 and id<2147483648 then
       take(id,name)
     else
-      local actual,link=C_Item.GetItemInfo(name)
+      local actual,link=C_Item.GetItemInfo(original[name])
       if actual and link and actual:lower()==name then
         local key=tonumber(link:match("item:(%d+)"))
         if key then take(key,name) end
@@ -84,29 +112,38 @@ local function import(raw,done)
   if not next(counts) then return done(batch) end
   -- One time-sliced pass for all uncached names, even on a long paste.
   local ids,seen={},{}
-  local h=A:SavedHouse(A:PlayerHouse())
-  if h then
+  local function include(h)
+    if not h then return end
     for _,source in ipairs({h.items,h.daily}) do
       for id in pairs(source) do
         if type(id)=="number" and not seen[id] then ids[#ids+1]=id seen[id]=true end
       end
     end
   end
+  include(A:SavedHouse(A:PlayerHouse()))
+  for _,h in pairs(A.sv.houses or {}) do include(h) end
+  for _,spec in pairs(AuctionDBForeverChar.craftBook or {}) do
+    for id in pairs(spec.needs or {}) do if not seen[id] then ids[#ids+1]=id seen[id]=true end end
+  end
   local i=1
   local function step()
     local stop=math.min(i+39,#ids)
     while i<=stop and next(counts) do
       local id=ids[i]
-      local name=C_Item.GetItemInfo(id)
-      if name then take(id,name) else missing[id]=true end
+      local name=lookup(id)
+      if name then saved[name:lower()]=id take(id,name) else missing[id]=true end
       i=i+1
     end
     if not next(counts) then return done(batch) end
     if i<=#ids then return C_Timer.After(0,step) end
     local function finish()
-      for id in pairs(missing) do take(id,C_Item.GetItemInfo(id)) end
+      for id in pairs(missing) do
+        local name=lookup(id)
+        if name then saved[name:lower()]=id take(id,name) end
+      end
+      for key in pairs(counts) do if saved[key] then take(saved[key],key) end end
       local unknown=next(counts)
-      if unknown then done(nil,"Unknown item: "..unknown) else done(batch) end
+      if unknown then done(nil,"Not found: "..original[unknown]) else done(batch) end
     end
     if next(missing) then A:LoadItems(missing,finish,3) else finish() end
   end

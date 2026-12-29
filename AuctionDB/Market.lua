@@ -13,6 +13,7 @@ local function describe(r)
   if r.loaded or cache.pending[r.id] then return end
   local name,_,q,_,_,class,_,_,_,icon=C_Item.GetItemInfo(r.id)
   if name then
+    if A.RememberShoppingItem then A:RememberShoppingItem(r.id,name) end
     if class then cache.classes[class]=true end
     r.name,r.lower,r.quality,r.class,r.icon,r.loaded=name,name:lower(),q,class,icon,true
   else
