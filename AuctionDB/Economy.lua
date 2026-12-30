@@ -7,6 +7,18 @@ local function difficulty(info)
   return d and (colors[d] or "Unknown").."|r" or "Unknown"
 end
 
+local function outputQty(spec)
+  local qmin = math.max(1, tonumber(spec and spec.qmin) or 1)
+  local qmax = math.max(qmin, tonumber(spec and spec.qmax) or qmin)
+  return (qmin + qmax) / 2, qmin, qmax
+end
+
+local function qtySuffix(qmin, qmax)
+  if qmax <= 1 then return "" end
+  if qmin == qmax then return (" x%d"):format(qmin) end
+  return (" x%d-%d"):format(qmin, qmax)
+end
+
 local function materials(id)
   if not T or not T.GetRecipeSchematic then return end
   local plan = T.GetRecipeSchematic(id, false)
@@ -24,7 +36,11 @@ local function materials(id)
     end
   end
   if not next(needs) and unknown == 0 then return end
-  return {needs=needs,unknown=unknown,output=plan.outputItemID}
+  local qmin = math.max(1, tonumber(plan.quantityMin) or 1)
+  local qmax = math.max(qmin, tonumber(plan.quantityMax) or qmin)
+  local spec = {needs=needs,unknown=unknown,output=plan.outputItemID}
+  if qmax > 1 then spec.qmin, spec.qmax = qmin, qmax end
+  return spec
 end
 local function estimate(id, saved)
   local spec=saved or materials(id)
@@ -45,8 +61,10 @@ local function estimate(id, saved)
       if need > 0 then unpriced = unpriced + 1 end
     end
   end
+  local outQty, qmin, qmax = outputQty(spec)
   return {total=unknown == 0 and total or nil, missing=unpriced == 0 and missing or nil,
-    oldest=oldest, unknown=unknown, subtotal=total, output=spec.output}
+    oldest=oldest, unknown=unknown, subtotal=total, output=spec.output,
+    qty=outQty, qmin=qmin, qmax=qmax}
 end
 
 local function addCraft(tt, id, info)
@@ -55,6 +73,9 @@ local function addCraft(tt, id, info)
   if not cost then return end
   tt:AddLine(" ")
   tt:AddDoubleLine("AHDB", difficulty(info), 1,.82,0, 1,1,1)
+  if cost.qmax > 1 then
+    tt:AddDoubleLine("Yields", qtySuffix(cost.qmin, cost.qmax):sub(2), .6,.9,1, 1,1,1)
+  end
   if cost.total then
     tt:AddDoubleLine("AH materials", A:Money(cost.total), .6,.9,1, 1,1,1)
   else
@@ -210,9 +231,11 @@ function A:MarketRecipes()
     if c then
       local output=spec.output or c.output
       local point=output and output>0 and ((A.LatestPrice and A:LatestPrice(output,house)) or A:LastPrice(output,house))
-      local sell=point and point[2]>0 and point[2] or nil
+      local unitSell=point and point[2]>0 and point[2] or nil
+      local sell=unitSell and math.floor(unitSell*c.qty+0.5) or nil
       local profit=(sell and c.total) and (math.floor(sell*(1-cut))-c.total) or nil
-      rows[#rows+1]={name=spec.name,id=output,recipe=spec,tier=spec.relativeDifficulty,
+      local suffix=qtySuffix(c.qmin,c.qmax)
+      rows[#rows+1]={name=spec.name..suffix,id=output,recipe=spec,tier=spec.relativeDifficulty,
         color=difficulty(spec),price=c.total,missing=c.missing,sell=sell,profit=profit}
     end
   end
@@ -236,9 +259,11 @@ local function crafts()
         end
         local point=output and ((A.LatestPrice and A:LatestPrice(output,A:PlayerHouse())) or A:LastPrice(output,A:PlayerHouse()))
         local minimum=point and point[2]
-        rows[#rows+1]={difficulty(info).."  "..info.name, c.total and A:Money(c.total) or "Incomplete",
-          minimum and minimum>0 and A:Money(minimum) or "-",
-          recipe=materials(id),name=info.name,tier=d, price=c.total or math.huge}
+        local totalMin=minimum and minimum>0 and math.floor(minimum*c.qty+0.5) or nil
+        local label=info.name..qtySuffix(c.qmin,c.qmax)
+        rows[#rows+1]={difficulty(info).."  "..label, c.total and A:Money(c.total) or "Incomplete",
+          totalMin and A:Money(totalMin) or "-",
+          recipe=materials(id),name=label,tier=d, price=c.total or math.huge}
       end
     end
   end
