@@ -108,7 +108,7 @@ function A:MarketFresh(h)
   return fresh(ts) and GetServerTime()-ts<limit*60
 end
 local function paused()
-  return (InCombatLockdown and InCombatLockdown()) or (IsInRaid and IsInRaid())
+  return (IsInRaid and IsInRaid()) and (InCombatLockdown and InCombatLockdown()) or false
 end
 local function length(data) return data and math.ceil(#data/WIDTH) or 0 end
 
@@ -315,7 +315,7 @@ request=function()
   end
   if now<nextRequest then return end
   if s.attempts>=4 then
-    if s.base then best.full=true else best.blocked=now+60 end
+    if s.base then best.full=true else best.blocked=now+15 end
     stop("No response")
     return
   end
@@ -341,7 +341,7 @@ listen("K",function(sender,payload)
     stats.rejected=stats.rejected+1
     stats.reason=reason
     if peers[sender] then
-      if s.base then peers[sender].full=true else peers[sender].blocked=GetTime()+60 end
+      if s.base then peers[sender].full=true else peers[sender].blocked=GetTime()+15 end
     end
     incoming=nil
   end
@@ -417,7 +417,7 @@ end)
 
 function A:GuildProgress()
   if not scope then return "Inactive" end
-  if paused() then return "Paused in combat or raid" end
+  if paused() then return "Paused in raid combat" end
   if incoming then
     if incoming.decoding then return "Checking prices..." end
     return ("%s  %d%%   %d/%d packets   %ds"):format(incoming.base and "Update" or "Full",

@@ -178,17 +178,16 @@ x.h.items[1500]=nil
 x.h.items[123]=nextTS..",7,900,42"
 x.h.items[1600]=nextTS..",55,55,1"
 y.combat=true
+y.raid=true
 x:Fire("SCAN_DATA",{house=x.h,ts=nextTS})
 x:Fire("SCAN_TOTALS",{house=x.h,ts=nextTS})
 advance(15)
 assert(y.char.guildCache.ts==t)
 y.combat=false
 y.raid=true
-advance(8)
-assert(y.char.guildCache.ts==t)
-y.raid=false
 advance(10)
 assert(y.guildStats.last:match("^Delta"),y.guildStats.last)
+y.raid=false
 assert(y:LatestPrice(123,"Alliance")[2]==7 and y:LatestPrice(123,"Alliance")[4]==42)
 assert(not y:LatestPrice(1500,"Alliance") and y:LatestPrice(1600,"Alliance")[3]==55)
 assert(y:LatestPrice(100,"Alliance")[1]==nextTS)
