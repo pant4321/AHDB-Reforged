@@ -6,8 +6,6 @@ function ADB:ScanButtonState()
   if self.scanState == "saving_browse" or self.scanState == "saving_totals" then return "Saving", false end
   if self.scanState then return "Scanning", false end
   if not self.ahOpen then return "Scan", false end
-  local r = self:ScanRequest()
-  if r and r.house == self.house and r.phase == "fallback" then return "Browse", true end
   local left = self:ScanCooldownLeft()
   if left > 0 then return ("%d:%02d"):format(math.floor(left / 60), left % 60), false end
   return "Scan", true
@@ -19,14 +17,12 @@ ADB:Listen("AH_SHOW", function(self)
   local b = CreateFrame("Button", nil, AuctionHouseFrame, "UIPanelButtonTemplate")
   b:SetSize(110, 22)
   b:SetPoint("BOTTOMRIGHT", AuctionHouseFrame, "TOPRIGHT", 0, 2)
-  b:SetScript("OnClick", function()
-    local r = self:ScanRequest()
-    if not self.scanState and r and r.house == self.house and r.phase == "fallback" then
-      self:StartBrowseOnly()
-    else
-      self:Scan()
-    end
-  end)
+  b:SetScript("OnClick", function() self:Scan() end)
+  local quick = CreateFrame("Button", nil, AuctionHouseFrame, "UIPanelButtonTemplate")
+  quick:SetSize(110,22)
+  quick:SetPoint("RIGHT",b,"LEFT",-4,0)
+  quick:SetText("Quick Scan")
+  quick:SetScript("OnClick",function() self:StartBrowseOnly() end)
   -- Cover the disabled button during scans, keeping its OnUpdate running.
   local bar = CreateFrame("StatusBar", nil, AuctionHouseFrame, "BackdropTemplate")
   bar:SetFrameLevel(b:GetFrameLevel() + 1)
@@ -109,6 +105,8 @@ ADB:Listen("AH_SHOW", function(self)
     moving = browse ~= nil and not reason
     if moving then glow:Show() else glow:Hide() end
     b:SetEnabled(enabled)
+    quick:SetShown(not status)
+    quick:SetEnabled(self.ahOpen and not self.scanState)
     if browse then
       pauseBtn:SetText(self:BrowsePaused() and "Resume" or "Pause till sell")
       pauseBtn:Show()
@@ -140,7 +138,7 @@ ADB:Listen("AH_SHOW", function(self)
       if GameTooltip:IsOwned(bar) then GameTooltip:Hide() end
       bar:Hide()
       b:SetAlpha(1)
-      b:SetText("AHDB " .. text)
+      b:SetText("Full " .. text)
     end
   end
   local elapsed = 1
@@ -151,4 +149,5 @@ ADB:Listen("AH_SHOW", function(self)
     update()
   end)
   self.scanButton = b
+  update()
 end)

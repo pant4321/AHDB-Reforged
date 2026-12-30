@@ -2,7 +2,7 @@ local _, A = ...
 local sections = {
   {"General", {"minimapButton","Show minimap button"}, {"shortcut","Enable /ah shortcut (reload required)"},
     {"sellWarning","Warn when selling below vendor price"}},
-  {"Scanning", {"autoScan","Scan when the AH opens (Shift to skip)"}, {"recovery","Recover interrupted scans automatically"},
+  {"Scanning", {"autoScan","Quick scan every 10 min (Shift to skip)"}, {"recovery","Recover interrupted scans automatically"},
     {"conservative","Slow down background requests"}, {"scanSummary","Show scan results in chat"},
     {"scanReadyAlert","Tell me when another full scan is ready"}},
   {"Tooltips", {"tooltip","Show auction prices"}, {"showHistory","Show price history"}, {"showVendor","Show vendor prices"}},
@@ -76,10 +76,9 @@ local function build()
       end)
 
     end
-    local choice,freshness,contributors
+    local choice,contributors
     if name=="Scanning" then
-      freshness=cycle(241,function() return A.db.freshMinutes end,{10,15,30,0,5},function(v) A:SetOption("freshMinutes",v) end)
-      choice=cycle(205,function() return A.db.scanWait end,{1,2,3,4,5,6},function(v) A:SetOption("scanWait",v) end)
+      choice=cycle(241,function() return A.db.scanWait end,{1,2,3,4,5,6},function(v) A:SetOption("scanWait",v) end)
     elseif name=="Shopping" then
       choice=cycle(42,function() return A:TrackerMode() end,{"Off","AH only","Always"},
         function(v) A:SetTrackerMode(v=="Always" and "always" or v=="AH only") end)
@@ -134,8 +133,6 @@ local function build()
         choice:SetText("Logging   "..A.db.logLevel)
       elseif name=="Shopping" then choice:SetText("Tracker   "..A:TrackerMode())
       elseif name=="Scanning" then
-        local mins=A.db.freshMinutes
-        freshness:SetText(mins==0 and "Always scan when ready" or "Skip scans newer than "..mins.." min")
         choice:SetText("Full scan timeout   "..A.db.scanWait.." min")
       elseif name=="Advanced" then
         local status,latest=A:GuildStatus()

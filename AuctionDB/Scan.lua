@@ -40,7 +40,7 @@ function ADB:ScheduleReady()
   C_Timer.After(left + 1, function()
     if gen ~= readyGen or self:ScanCooldownLeft() > 0 then return end
     if self.db.scanReadyAlert and not self.ahOpen then
-      self:Print("|cFF00FF00full AH scan ready|r: open the auction house to scan")
+      self:Print("|cFF00FF00full AH scan ready|r: click Full Scan at the AH")
     end
   end)
 end
@@ -93,27 +93,37 @@ function ADB:CanScan() return self.ahOpen and not self.scanState and self:ScanCo
 -- Remember only the scan timestamp, never the large replicate arrays.
 unfinished = {}
 local function browseOnly(self)
+  if not self.ahOpen or self.scanState then return end
+  self.quickAttempt=GetServerTime()
   self:Detail("Updating %s prices from browse listings", self.house)
   self:BrowseTotals({fallback=true, house=self:House(self.house), name=self.house})
 end
 
+-- Only successful local price updates survive closing the AH. Back off after
+-- a failed or cancelled request for the rest of this interval on this visit.
+local visit = 0
+local function scheduleQuick(self, token)
+  if token ~= visit or not self.ahOpen then return end
+  local delay = 5
+  if self.db.autoScan and not self.scanState then
+    local h = self:House(self.house)
+    local full = h.scans[#h.scans]
+    local latest = math.max(full and full[1] or 0, h.browsePrices and h.browsePrices.ts or 0,
+      self.quickAttempt or 0)
+    delay = latest + 600 - GetServerTime()
+    if delay <= 0 then
+      browseOnly(self)
+      delay = 600
+    end
+  end
+  C_Timer.After(delay, function() scheduleQuick(self, token) end)
+end
+
 recover = function(self)
   local r=request(self)
-  if not r or self.scanState or not self.ahOpen or self.house~=r.house or IsShiftKeyDown() then return end
+  if not r or self.scanState or not self.ahOpen or self.house~=r.house then return end
   if self:MarketFresh(self.house) then self.sv.scanRequest=nil return end
-  if not self.db.autoScan or self.db.recovery==false then
-    if r.phase=="retry" then
-      self:Print("Scan retry ready at the %s AH: click AHDB Scan or run /ahdb scan", r.house)
-    elseif r.phase=="fallback" then
-      self:Print("Browse recovery pending at the %s AH: click AHDB Browse or run /ahdb browse", r.house)
-    end
-    return
-  end
-  if r.phase=="retry" then
-    self:CoordinateScan(self.house,function()
-      if request(self)==r and self.db.recovery and self:CanScan() then self:Scan(false) end
-    end)
-  elseif r.phase=="fallback" then browseOnly(self) end
+  if self.db.autoScan and self.db.recovery~=false and not self.skipQuick then browseOnly(self) end
 end
 
 local function waitForReply(self,r)
@@ -126,15 +136,8 @@ local function waitForReply(self,r)
     if self.sv.scanRequest~=r or self.scanState~="waiting" then return end
     self.scanState=nil
     self:GuildScanSignal("F",r.house)
-    if r.attempt==1 and GetServerTime()-(tonumber(r.previous) or 0)>=SCAN_COOLDOWN then
-      C_CVar.SetCVar(LAST_SCAN_CVAR,r.previous)
-      self:ScheduleReady()
-      r.phase="retry"
-      self:Print("No full scan response. One retry available at the %s AH.",r.house)
-    else
-      r.phase="fallback"
-      self:Print("No full scan response. Using browse prices at the %s AH.",r.house)
-    end
+    r.phase="fallback"
+    self:Print("No full scan response. Quick Scan can refresh minimum prices.")
     self:Fire("SCAN_STATE")
     recover(self)
   end)
@@ -149,7 +152,7 @@ restoreRequest=function(self)
   elseif r.phase=="reading" then r.phase="fallback" end
 end
 
-function ADB:Scan(force)
+function ADB:Scan()
   if not self.ahOpen then
     self:Print("open the Auction House first (%s)", self:ScanStatusText())
     return
@@ -159,21 +162,19 @@ function ADB:Scan(force)
     return
   end
   local left = self:ScanCooldownLeft()
-  if left > 0 and not force then
-    self:Print("Next full scan in %dm %02ds. Use /ahdb scan force to retry now.", math.floor(left / 60), left % 60)
+  if left > 0 then
+    self:Print("Next full scan in %dm %02ds.", math.floor(left / 60), left % 60)
     return
   end
-  local last=request(self)
-  local retry=last and last.phase=="retry" and last.house==self.house
   local now=GetServerTime()
-  local r={house=self.house,key=self:HouseKey(self.house),started=now,previous=C_CVar.GetCVar(LAST_SCAN_CVAR) or "0",
-    deadline=now+self.db.scanWait*60,attempt=retry and 2 or 1,phase="waiting"}
+  local r={house=self.house,key=self:HouseKey(self.house),started=now,
+    deadline=now+self.db.scanWait*60,phase="waiting"}
   self.sv.scanRequest=r
   C_CVar.SetCVar(LAST_SCAN_CVAR,tostring(now))
   self:ScheduleReady()
   unfinished[r.key]=nil
   waitForReply(self,r)
-  self:Debug("%s of the %s AH started...",retry and "retry" or "full scan",self.house)
+  self:Debug("%s of the %s AH started...","full scan",self.house)
   self:GuildScanSignal("S",self.house)
   C_AuctionHouse.ReplicateItems()
 end
@@ -196,29 +197,30 @@ ADB:On("AUCTION_HOUSE_SHOW", function(self)
   -- on retail the AH UI may not be loaded yet when this event reaches us
   if not AuctionHouseFrame then C_AddOns.LoadAddOn("Blizzard_AuctionHouseUI") end
   self:Fire("AH_SHOW")
-  if IsShiftKeyDown() or self.scanState then return end
+  visit = visit + 1
+  self.skipQuick = IsShiftKeyDown()
+  self.quickAttempt = nil
+  if self.skipQuick then return end
   local r=request(self)
   local key=self:HouseKey(self.house)
-  if r and r.house==self.house and (r.phase=="retry" or r.phase=="fallback") then
+  if not self.scanState and r and r.house==self.house and (r.phase=="retry" or r.phase=="fallback") then
     recover(self)
-  elseif self.db.autoScan and self:CanScan() and not (self.MarketFresh and self:MarketFresh(self.house)) then
-    self:CoordinateScan(self.house,function()
-      if self:CanScan() and not self:MarketFresh(self.house) then self:Scan() end
-    end)
-  elseif unfinished[key] then
+  elseif not self.scanState and unfinished[key] then
     local ts = unfinished[key]
     unfinished[key] = nil
     self:RetryTotals(ts)
   end
+  scheduleQuick(self, visit)
 end)
 
 ADB:On("AUCTION_HOUSE_CLOSED", function(self)
   if not self.ahOpen then return end -- fires twice
+  visit = visit + 1
   self.ahOpen = false
   self.house = nil
   if self.scanState == "waiting" then
     -- Keep the original timeout alive. It already handles missing responses
-    -- and permits one retry without sending a duplicate request on reopen.
+    -- without sending a duplicate request on reopen.
     local r = request(self)
     if r then
       self:Print("Still waiting for the %s AH scan (%ds left). Reopen the AH to finish.",
@@ -612,7 +614,7 @@ function ADB:ScanProgress()
     if (browse.pendingPosts or 0) > 0 then
       reason = ("Waiting for %d post%s"):format(browse.pendingPosts, browse.pendingPosts == 1 and "" or "s")
     end
-    return ("%s  -  Pages %d  -  %ds%s"):format(browse.e.fallback and "Browse recovery" or "Totals",browse.pages,
+    return ("%s  -  Pages %d  -  %ds%s"):format(browse.e.fallback and "Quick Scan" or "Totals",browse.pages,
       math.floor(GetTime() - browse.start), reason and ("  -  " .. reason) or "")
   end
   if self.scanState == "saving_browse" then return "Saving browse prices..." end
@@ -639,13 +641,9 @@ end, "progress - current scan progress or cooldown")
 
 ADB:AddCommand("next", function(self) self:Print(self:ScanStatusText()) end,
                "next - time left before the next full AH scan (also in the minimap button's tooltip)")
-ADB:AddCommand("scan", function(self, rest)
-  if rest~="" and rest~="force" then return self:Print("Use /ahdb scan or /ahdb scan force") end
-  self:Scan(rest=="force")
-end,
-               "scan [force] - full AH scan (AH open, once per 15 min; force: ignore AHDB's timer)")
-
-ADB:AddCommand("deep", function(self) self:Scan(false) end, "deep - alias for scan")
+local function fullScanHint(self) self:Print("Click Full Scan above the auction house.") end
+ADB:AddCommand("scan",fullScanHint,"scan - show how to start a full scan")
+ADB:AddCommand("deep",fullScanHint,"deep - alias for scan")
 ADB:AddCommand("browse",function(self)
   if not self.ahOpen then return self:Print("Open the AH first") end
   if self.scanState then return self:Print("%s",self:ScanStatusText()) end

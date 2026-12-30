@@ -2,7 +2,7 @@
 ## Title: AHDB Reforged
 ## Notes: Full AH scans, price history graphs (Alt-click any item), vendor and AH prices in tooltips, warns before selling below vendor price (|cFF99E5FF/ahdb|r)
 ## Author: pant4321, MooreaTV
-## Version: 1.0.0-rc.10
+## Version: 1.0.0-rc.11
 ## DefaultState: Enabled
 ## LoadOnDemand: 0
 ## SavedVariables: AuctionDBForeverSaved

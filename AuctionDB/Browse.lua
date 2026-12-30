@@ -27,7 +27,10 @@ local function throttled()
   end
 end
 
--- Full-scan Totals only corrects commodities; skipping Weapon/Armor avoids tens of thousands of suffix-gear rows.
+-- Quick Scan and commodity totals use the same query; skipping Weapon/Armor avoids tens of thousands of suffix-gear rows.
+local quickClasses={7,0,1,9,5,12}
+local separateClass={}
+for _,class in ipairs(quickClasses) do separateClass[class]=true end
 local function totalsClassFilters()
   local skipWeapon = Enum and Enum.ItemClass and Enum.ItemClass.Weapon
   local skipArmor = Enum and Enum.ItemClass and Enum.ItemClass.Armor
@@ -42,9 +45,10 @@ local function totalsClassFilters()
       for _, f in ipairs(cat.filters or {}) do add(f.classID) end
     end
   end
-  if #filters == 0 and Enum and Enum.ItemClass then
-    for _, key in ipairs({"Consumable", "Container", "Reagent", "Projectile", "Tradegoods", "Quiver",
-      "Recipe", "Gem", "Miscellaneous", "Glyph", "ItemEnhancement", "Questitem", "Key"}) do
+  -- The category menu can be partially populated when the AH first opens.
+  if Enum and Enum.ItemClass then
+    for _, key in ipairs({"Consumable", "Container", "Reagent", "Projectile", "Tradegoods", "TradeGoods", "Quiver",
+      "Recipe", "Gem", "Miscellaneous", "Glyph", "ItemEnhancement", "Questitem", "QuestItem", "Key"}) do
       add(Enum.ItemClass[key])
     end
   end
@@ -70,6 +74,7 @@ local function yieldAH(replaced)
   if replaced then
     foreignList = true
     if browse then
+      if browse.e.fallback then browse.pageTotals={} end
       browse.more, browse.sent, browse.tries, browse.pages = false, nil, 0, 0
     end
   end
@@ -179,6 +184,8 @@ local function browseEnd(self, why)
   if why and job and job.e.fallback and job.e.request and self.sv.scanRequest == job.e.request then
     job.e.request.phase = "stopped"
     self:Print("Browse recovery ended (%s). /ahdb browse to retry", why)
+  elseif why and job and job.e.fallback then
+    self:Print("Quick Scan stopped (%s)",why)
   elseif why then
     self:Print("couldn't get the AH's totals (%s): commodity quantities are the scan's (may be low)", why)
   end
@@ -193,6 +200,23 @@ function ADB:StopTotals(why)
   else
     browseEnd(self, why)
   end
+end
+
+local function groupedFilters(classFilters)
+  local separate,other={},{}
+  for _,filter in ipairs(classFilters) do
+    if separateClass[filter.classID] then
+      separate[filter.classID]={filter}
+    else
+      other[#other+1]=filter
+    end
+  end
+  local groups={}
+  for _,class in ipairs(quickClasses) do
+    if separate[class] then table.insert(groups,separate[class]) end
+  end
+  if #other>0 then table.insert(groups,other) end
+  return groups
 end
 
 function ADB:BrowseTotals(e)
@@ -253,10 +277,21 @@ function ADB:BrowseTotals(e)
         ok = pcall(AH.RequestMoreBrowseResults)
       else
         foreignList = false
-        local classFilters = (not e.fallback and not job.unfilteredFallback) and totalsClassFilters() or {}
+        local classFilters = (not job.unfilteredFallback) and totalsClassFilters() or {}
+        if e.fallback then
+          if not job.groups then
+            job.groups=groupedFilters(classFilters)
+            job.group=1
+            e.quickTotals={}
+            job.pageTotals={}
+          end
+          classFilters=job.groups[job.group] or {}
+        end
         job.filtered = #classFilters > 0
-        ok = pcall(AH.SendBrowseQuery, {searchString = "", sorts = {}, filters = {}, itemClassFilters = classFilters})
-        if not ok and job.filtered then
+        if job.filtered or not e.fallback then
+          ok = pcall(AH.SendBrowseQuery, {searchString = "", sorts = {}, filters = {}, itemClassFilters = classFilters})
+        end
+        if not ok and job.filtered and not e.fallback then
           self:Debug("totals: filtered browse query rejected, falling back to full browse")
           job.filtered = false
           job.unfilteredFallback = true
@@ -274,9 +309,9 @@ end
 -- itemID -> {qty, min, commodity}: minPrice is a unit price only for commodities (else a whole auction's). The AH key
 -- info (isCommodity) isn't cached for most items: then stackable items are the commodities, their item info loaded
 -- first (up to 5s).
-function ADB:ApplyTotals(e)
+local function collectRows(rows)
   local totals, keys = {}, {}
-  for _, r in ipairs(C_AuctionHouse.GetBrowseResults()) do
+  for _, r in ipairs(rows) do
     local id = r.itemKey.itemID
     local t = totals[id]
     if not t then
@@ -286,6 +321,27 @@ function ADB:ApplyTotals(e)
     end
     t[1] = t[1] + (r.totalQuantity or 0)
     if r.minPrice and r.minPrice > 0 and (t[2] == 0 or r.minPrice < t[2]) then t[2] = r.minPrice end
+  end
+  return totals,keys
+end
+
+function ADB:ApplyTotals(e)
+  local totals,keys=e.quickTotals
+  if not totals then totals,keys=collectRows(AH.GetBrowseResults()) end
+  -- Filtered non-gear listings are commodities or single items. Save their
+  -- minimums immediately, even when the client has no item metadata cached.
+  if e.fallback then
+    local parts = {}
+    for id,b in pairs(totals) do
+      if b[2]>0 then parts[#parts+1]=("%d,%.0f,%d"):format(id,b[2],b[1]) end
+    end
+    if #parts==0 then return browseEnd(self,"no prices") end
+    e.house.browsePrices={ts=e.ts,data=table.concat(parts," ")}
+    if e.request and self.sv.scanRequest==e.request then self.sv.scanRequest=nil end
+    if self.db.scanSummary then self:Print("Quick Scan: %d minimum prices",#parts) end
+    self:Fire("BROWSE_PRICES",e.name)
+    self:Fire("SCAN_STATE")
+    return
   end
   local load, n = {}, 0
   for id, key in pairs(keys) do
@@ -297,7 +353,7 @@ function ADB:ApplyTotals(e)
       n = n + 1
     end
   end
-  self.scanState = e.fallback and "saving_browse" or "saving_totals"
+  self.scanState = "saving_totals"
   self:Fire("SCAN_STATE")
   local savingState = self.scanState
   self:LoadItems(load, function(left)
@@ -305,27 +361,11 @@ function ADB:ApplyTotals(e)
     self:Debug("totals: %d items without AH key info (commodity from the stack size), %d of them without item info", n,
                left)
     local ok, err = pcall(function()
-      if e.fallback then
-        -- Pack into a single string so thousands of browse rows add only 1 constant to SavedVariables.
-        local parts, count = {}, 0
-        for id, b in pairs(totals) do
-          local stack = select(8, C_Item.GetItemInfo(id))
-          if b[2] > 0 and (b[3] or stack == 1) then
-            parts[#parts + 1] = ("%d,%.0f,%d"):format(id, b[2], b[1])
-            count = count + 1
-          end
-        end
-        if count > 0 then e.house.browsePrices = {ts = e.ts, data = table.concat(parts, " ")} end
-        if e.request and self.sv.scanRequest == e.request then self.sv.scanRequest = nil end
-        if self.db.scanSummary then self:Print("Browse complete: %d minimum prices, no medians", count) end
-        self:Fire("BROWSE_PRICES", e.name)
-      else
-        self:CorrectScan(e, totals)
-      end
+      self:CorrectScan(e, totals)
     end)
     if self.scanState == savingState then self.scanState = nil end
     if not ok then
-      self:Print("|cFFFF0000%s|r: %s", e.fallback and "failed to save browse prices" or "failed to save totals",
+      self:Print("|cFFFF0000%s|r: %s", "failed to save totals",
         tostring(err))
     end
     self:Fire("SCAN_STATE")
@@ -405,6 +445,12 @@ local function browseResults(self)
     browse.clean = 0
     browse.interval = math.max(self.db.conservative and 0.75 or MIN_INTERVAL, (browse.interval or MIN_INTERVAL) * 0.85)
   end
+  local results
+  if browse.e.fallback then
+    results=AH.GetBrowseResults()
+    -- The client may repeat earlier rows. Keep the latest aggregate per ID.
+    for id,row in pairs(collectRows(results)) do browse.pageTotals[id]=row end
+  end
   if not AH.HasFullBrowseResults() then
     browse.more = true
     -- Leave a brief window for manual AH actions and wake immediately when ready.
@@ -412,8 +458,19 @@ local function browseResults(self)
     if pokeBrowse then pokeBrowse(math.max(0, browse.nextPage - now)) end
     return
   end
-  local results = C_AuctionHouse.GetBrowseResults()
-  if browse.filtered and browse.pages == 1 and #results == 0 then
+  results=results or AH.GetBrowseResults()
+  if browse.e.fallback then
+    local e=browse.e
+    for id,row in pairs(browse.pageTotals) do e.quickTotals[id]=row end
+    if browse.group<#browse.groups then
+      browse.group=browse.group+1
+      browse.pageTotals={}
+      browse.more=false
+      pokeBrowse(math.max(0,browse.nextPage-now))
+      return
+    end
+  end
+  if not browse.e.fallback and browse.filtered and browse.pages == 1 and #results == 0 then
     -- Server returned nothing for the class-filtered query; retry once unfiltered.
     self:Debug("totals: filtered browse returned 0 results, retrying unfiltered")
     browse.filtered = false

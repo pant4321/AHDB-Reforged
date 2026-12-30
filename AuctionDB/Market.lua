@@ -15,6 +15,7 @@ local function describe(r)
   local name,_,q,_,_,class,_,_,_,icon=C_Item.GetItemInfo(r.id)
   if name then
     if A.RememberShoppingItem then A:RememberShoppingItem(r.id,name) end
+    class=class or r.class
     if class then cache.classes[class]=true end
     r.name,r.lower,r.quality,r.class,r.icon,r.loaded=name,name:lower(),q,class,icon,true
   else
@@ -187,6 +188,12 @@ local function index(f)
           local row=previous[id] or {id=id,name="#"..id}
           rows[#rows+1]=row
           lookup[id]=row
+          -- Class is local even on a cold item cache. Build the filters before
+          -- the first paint without waiting for names and quality to load.
+          if not row.class and C_Item.GetItemInfoInstant then
+            local _,class=C_Item.GetItemInfoInstant(id)
+            if class and class~="" then row.class=class end
+          end
           if row.class then classes[row.class]=true end
         end
       end

@@ -24,7 +24,7 @@ ADB.defaults = {
   showHistory = true, showVendor = true, craftTips = true, craftClick = true,
   conservative = false, recovery = true,
   freshMinutes = 10,
-  autoScan = true, -- full scan when opening the AH (if not throttled)
+  autoScan = true, -- quick scan every ten minutes at the AH
   sellWarning = true, -- warn on the AH sell pages when the price nets less than a vendor pays
   recordScans = false, -- keep every auction of the last scans (AHDBapp format, see Record.lua)
   keepScans = 3, -- full scans kept per auction house when recording
@@ -312,7 +312,7 @@ local function toggle(name,key,description)
     self:SetOption(key,value)
   end,name.." [on|off] - "..description)
 end
-toggle("autoscan","autoScan","scan on opening the AH")
+toggle("autoscan","autoScan","quick scan every 10 minutes at the AH")
 toggle("tooltip","tooltip","item prices")
 ADB:AddCommand("debug", function(self,rest)
   local level=rest:lower()

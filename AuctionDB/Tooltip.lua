@@ -17,7 +17,7 @@ local function priceLines(self, tt, key, house, label, vp, quote)
   tt:AddDoubleLine(
     ("%s min%s (%s ago, %d listed)"):format(label, below and " |cFF00FF00< vendor|r" or "", self:Age(ts), qty),
     self:Money(minU), 0.6, 0.9, 1, 1, 1, 1)
-  if median ~= minU then tt:AddDoubleLine(label .. " median", self:Money(median), 0.6, 0.9, 1, 1, 1, 1) end
+  if median > 0 and median ~= minU then tt:AddDoubleLine(label .. " median", self:Money(median), 0.6, 0.9, 1, 1, 1, 1) end
   -- typical over 30 days, once there are a few
   if self.db.showHistory==false then return end
   local tmin, tmed, days = self:Typical(key, house)
@@ -52,10 +52,12 @@ local function onItemTooltip(tt, data)
   local suffix = self:SuffixKey(data.guid and C_Item.GetItemLinkByGUID(data.guid) or data.hyperlink)
   for _, house in ipairs(houses) do
     local label = house == own and "AH" or "Neutral AH"
-    local quote,_,guild = self:LatestPrice(itemID,house)
+    local quote,browse,guild = self:LatestPrice(itemID,house)
     if suffix then guild=false end
     if guild then
       priceLines(self, tt, itemID, house, "Guild AH", vp, quote)
+    elseif browse and not suffix then
+      priceLines(self, tt, itemID, house, label, vp, quote)
     elseif suffix and self:LastPrice(suffix, house) then
       priceLines(self, tt, suffix, house, label, vp)
       local p = self:LastPrice(itemID, house)
@@ -67,7 +69,7 @@ local function onItemTooltip(tt, data)
     end
     local bp = self.BrowsePrice and self:BrowsePrice(itemID, house)
     local full = self:LastPrice(itemID, house)
-    if not guild and bp and (not full or bp[1] > full[1]) then
+    if suffix and not guild and bp and (not full or bp[1] > full[1]) then
       local below = vp and bp[2] > 0 and bp[2] < vp
       tt:AddDoubleLine(
         ("%s browse min%s (%s ago, %d listed)"):format(
@@ -99,6 +101,7 @@ local function refresh(id)
 end
 
 -- The answer came: show it if the tooltip is still on that item.
+ADB:Listen("BROWSE_PRICES", function() refresh() end)
 ADB:Listen("GUILD_CACHE", function() refresh() end)
 ADB:Listen("HISTORY_MERGED", function(_, id) refresh(id) end)
 
