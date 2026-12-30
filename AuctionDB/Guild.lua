@@ -25,7 +25,8 @@ function A:GuildPrices(h)
   if cached and h==house and fresh(cached.ts) then return cached.rows end
 end
 
-local restoring,previous
+local restoring,previous,held,waiting
+local claims={}
 local stats={sent=0,received=0,tx=0,rx=0,retries=0,duplicates=0,repeated=0,
   failed=0,queue=0,peak=0,paused=0,rejected=0,stopped=0,slow=0,ignored=0}
 local function sameName(a,b)
@@ -158,6 +159,7 @@ local function sync()
   generation=generation+1
   stop("Guild changed or sharing off")
   restoring,previous,roster=nil,nil,nil
+  claims,held,waiting={},nil,nil
   scope,peers,offer,incoming,sending=key,{},nil,nil,nil
   nextRequest=0
   if cached then change(nil) end
@@ -231,12 +233,66 @@ local function listen(kind,fn)
     end
   end)
 end
+-- A short claim elects one automatic scanner. A start only delays a scan;
+-- only MarketFresh can skip it. Neither message consumes the server cooldown.
+listen("S",function(sender,payload)
+  local state,key=payload:match("^([QSF]),(.+)$")
+  if key~=market or sameName(sender,A.myName) or blocked(sender,rosterGUID(sender)) then return end
+  if state=="F" then claims[sender]=nil return end
+  claims[sender]={active=state=="S",untilTime=GetTime()+(state=="S" and 75 or 4)}
+end)
+function A:GuildScanSignal(state,h)
+  if scope and house==h then send("S",state..","..market) end
+end
+function A:CoordinateScan(h,start)
+  if not AuctionDBForeverChar.guildPrices or h~=self:PlayerHouse() or self.db.freshMinutes==0 or paused() then
+    return start()
+  end
+  sync()
+  if not scope then return start() end
+  local began=GetTime()
+  local job={label="Checking guild scans"}
+  waiting=job
+  local function check()
+    if waiting~=job then return end
+    local now=GetTime()
+    if not A.ahOpen or A.house~=h or A.scanState or not A.db.autoScan or A:MarketFresh(h) then
+      waiting=nil
+      return
+    end
+    local reason
+    for name,c in pairs(claims) do
+      if c.untilTime<=now or blocked(name) then claims[name]=nil
+      elseif c.active or name:lower()<A.myName:lower() then reason="Waiting for "..name.." to scan" end
+    end
+    for _,p in pairs(peers) do
+      if p.expires>now and p.ts>0 and GetServerTime()-p.ts<(A.db.freshMinutes or 10)*60
+          and now-began<6 then reason="Waiting for fresh guild prices" end
+    end
+    if restoring or (incoming and GetServerTime()-incoming.ts<(A.db.freshMinutes or 10)*60
+       and now-(incoming.progress or incoming.started)<10) then reason="Receiving fresh guild prices" end
+    if not reason and not job.claimed then
+      job.claimed=now
+      A:GuildScanSignal("Q",h)
+    end
+    if now-began<120 and (reason or not job.claimed or now-job.claimed<1 or now-began<2) then
+      job.label=reason or "Checking guild scans"
+      C_Timer.After(.5,check)
+      return
+    end
+    waiting=nil
+    start()
+  end
+  check()
+end
+A:Listen("AH_CLOSED",function() waiting=nil end)
 local helloPending
 listen("P",function(sender,payload)
   local key,ts,hash,n,corrected,ask,base,dn=payload:match("^3,([^,]+),(%d+),(%d+),(%d+),([01]),([01]),(%d+),(%d+)$")
   if key~=market then return end
   ts,hash,n,corrected,base,dn=tonumber(ts),tonumber(hash),tonumber(n),tonumber(corrected),tonumber(base),tonumber(dn)
   if hash>2147483647 or n>MAX or dn>n or base>2147483647 or (ts~=0 and (not fresh(ts) or n<1)) then return end
+  if claims[sender] and ts>0 and GetServerTime()-ts<75 then claims[sender].untilTime=GetTime()+4 end
   local prior=peers[sender]
   local guid=prior and prior.guid or rosterGUID(sender)
   if blocked(sender,guid) then return end
@@ -290,18 +346,27 @@ request=function()
   if paused() or restoring or (incoming and incoming.decoding) then return end
   local now=GetTime()
   local best
+  if held and held.untilTime<=now then held=nil end
   for name,p in pairs(peers) do
     if p.expires<=now then peers[name]=nil
     elseif wanted(p) and (not p.blocked or p.blocked<now) and
       (not best or p.ts>best.ts or (p.ts==best.ts and (p.corrected>best.corrected or
         (p.corrected==best.corrected and p.name<best.name)))) then best=p end
   end
+  -- Finish an active, nearly complete transfer if its source still offers it.
+  local active=incoming and peers[incoming.name]
+  if active and wanted(active) and active.ts==incoming.ts and active.hash==incoming.hash and active.corrected==incoming.corrected
+     and incoming.got>=incoming.n*.75 and now-(incoming.progress or 0)<6 then best=active end
   if not best then
-    if incoming then stop(wanted(incoming) and "Source unavailable" or "Newer data available") end
+    if incoming then
+      if wanted(incoming) and incoming.got>0 then held=incoming held.untilTime=now+90 end
+      stop(wanted(incoming) and "Source unavailable" or "Newer data available")
+    end
     return
   end
   local s=incoming
   if not s or s.name~=best.name or s.hash~=best.hash or s.ts~=best.ts then
+    if s and s.got>0 and s.name~=best.name and not (held and held.name==best.name) then held=s held.untilTime=now+90 end
     stop("Snapshot replaced")
     local base
     if not best.full and best.dn>0 and best.base~=0 then
@@ -311,13 +376,26 @@ request=function()
     s={name=best.name,guid=best.guid,ts=best.ts,hash=best.hash,n=base and best.dn or best.n,
        corrected=best.corrected,base=base,baseID=base and base.hash or 0,started=now,
        parts={},got=0,missing=1,attempts=0}
+    -- Never mix senders or reuse packets from another delta base.
+    if held and held.name==s.name and held.ts==s.ts and held.hash==s.hash and held.baseID==s.baseID and held.n==s.n then
+      s,held=held,nil
+      s.attempts=0
+    end
     incoming=s
     nextRequest=now+math.random()
     return
   end
   if now<nextRequest then return end
-  if s.attempts>=4 then
-    if s.base then best.full=true else best.blocked=now+15 end
+  if s.attempts>=3 then
+    local alternate=false
+    for _,p in pairs(peers) do
+      if p~=best and wanted(p) and (not p.blocked or p.blocked<=now) then alternate=true break end
+    end
+    if s.base and not alternate then best.full=true
+    else
+      best.blocked=now+(alternate and 60 or 15)
+      if s.got>0 then held=s held.untilTime=now+90 end
+    end
     stop("No response")
     return
   end
@@ -327,7 +405,7 @@ request=function()
   s.window=last
   s.requested=math.max(s.requested or 0,last)
   s.attempts=s.attempts+1
-  nextRequest=now+6
+  nextRequest=now+3
   if s.attempts>=2 then announce(false) end
   send("D",("%s,%d,%d,%d,%d,%d"):format(s.name,s.ts,s.hash,s.baseID,s.missing,last))
 end
@@ -352,6 +430,7 @@ listen("K",function(sender,payload)
   stats.received=stats.received+#data
   s.parts[i]=data
   s.got=s.got+1
+  s.progress=GetTime()
   s.attempts=0
   while s.parts[s.missing] do s.missing=s.missing+1 end
   nextRequest=GetTime()+((i==s.window or i==s.n or s.parts[i+1]) and math.random()*0.4 or 2)
@@ -363,7 +442,7 @@ listen("K",function(sender,payload)
   end,function(out)
     stats.decode=GetTime()-s.decoding
     if not out then reject("Snapshot validation failed") return end
-    incoming=nil
+    incoming,held=nil,nil
     s.guid=s.guid or rosterGUID(sender)
     if current()~=scope or blocked(sender,s.guid) or not wanted(s) then stats.reason="Replaced during validation" return end
     out.ts,out.corrected,out.name,out.guid=s.ts,s.corrected,s.name,s.guid
@@ -384,7 +463,7 @@ local function upkeep()
     if GetTime()>=nextHello then announce(false) end
     request()
   end
-  C_Timer.After(scope and 1 or 15,upkeep)
+  C_Timer.After(scope and 1 or 5,upkeep)
 end
 A:Listen("LOGIN",function() C_Timer.After(4,upkeep) end)
 A:On("PLAYER_GUILD_UPDATE",sync)
@@ -402,7 +481,7 @@ A:Listen("SCAN_DATA",function(_,e)
     local ts=e.ts
     -- Give the commodity pass time to finish before sending a whole snapshot.
     -- Closing the AH or a stalled secondary scan must not prevent sharing.
-    local deadline=GetTime()+180
+    local deadline=GetTime()+30
     local function fallback()
       if not scope or localScan()~=ts or offer then return end
       if (A.scanState=="totals" or A.scanState=="saving_totals") and GetTime()<deadline then
@@ -422,29 +501,41 @@ function A:GuildProgress()
   if not scope then return "Inactive" end
   if paused() then return "Paused in raid combat" end
   if incoming then
+    if incoming.got==0 then return "Waiting for snapshot ("..incoming.attempts.."/3 requests)" end
     if incoming.decoding then return "Checking prices..." end
     return ("%s  %d%%   %d/%d packets   %ds"):format(incoming.base and "Update" or "Full",
       100*incoming.got/incoming.n,incoming.got,incoming.n,GetTime()-incoming.started)
   end
   if sending then return ("Sharing prices  %d%%"):format(100*(sending.pos-1)/sending.n) end
+  if waiting then return "Coordinating automatic scan" end
   return "Idle"
 end
 function A:GuildStatus()
   if not AuctionDBForeverChar.guildPrices then return "Disabled" end
   if not IsInGuild() then return "Waiting for guild" end
   if not scope or scope~=current() then return "Looking for guildmates..." end
-  local count,anyOlder=0,false
+  local count=0
   for _,p in pairs(peers) do
     if p.expires>GetTime() then
       count=count+1
-      if p.ts>0 and p.ts<=localScan() then anyOlder=true end
     end
   end
   local status=("%d guildmate%s sharing"):format(count,count==1 and "" or "s")
   local detail=cached and ("%d items, %s ago"):format(cached.count,self:Age(cached.ts)) or
-    (anyOlder and "Your scan is newer" or "No guild prices saved")
+    "No guild prices saved"
   if incoming or sending or paused() then detail=self:GuildProgress()
-  elseif cached then detail=detail.." from "..cached.name end
+  elseif waiting then detail=waiting.label
+  elseif restoring then detail="Loading saved prices"
+  elseif cached and cached.ts>=localScan() then detail="Synced: "..detail.." from "..cached.name
+  elseif count==0 then detail="No other contributors detected"
+  elseif localScan()>0 then detail="Your scan is newer or current"
+  else detail="No recent scans available" end
+  for _,p in pairs(peers) do
+    if not incoming and p.expires>GetTime() and p.blocked and p.blocked>GetTime() and wanted(p) then
+      detail="Transfer failed. Retrying in "..math.ceil(p.blocked-GetTime()).."s"
+      break
+    end
+  end
   return status,detail
 end
 A:AddCommand("guild",function(self,rest)
@@ -476,6 +567,7 @@ function A:BlockGuild(name)
     AuctionDBForeverChar.guildCache=nil
     change(nil)
   end
+  held=nil
   if incoming and (blocked(incoming.name,incoming.guid) or incoming.base) then stop("Source blocked") end
   self:Print("Blocked guild prices from %s",name)
 end
@@ -496,3 +588,20 @@ A:AddCommand("blocked",function(self)
   table.sort(names)
   self:Print("Blocked guild prices: %s",#names>0 and table.concat(names,", ") or "none")
 end,"blocked - list blocked guild contributors")
+
+function A:GuildContributors()
+  local rows,seen={},{}
+  local function add(name,ts,isBlocked)
+    if seen[name:lower()] then return end
+    seen[name:lower()]=true
+    rows[#rows+1]={name=name,blocked=isBlocked,age=isBlocked and "Blocked" or
+      (ts>0 and self:Age(ts).." ago" or "No scan")}
+  end
+  for name in pairs(AuctionDBForeverChar.blocked or {}) do
+    if name==name:lower() then add(name,0,true) end
+  end
+  for name,p in pairs(peers) do if p.expires>GetTime() then add(name,p.ts,false) end end
+  if cached then add(cached.name,cached.ts,false) end
+  table.sort(rows,function(a,b) return a.name:lower()<b.name:lower() end)
+  return rows
+end

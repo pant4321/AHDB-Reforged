@@ -100,6 +100,7 @@ end
 recover = function(self)
   local r=request(self)
   if not r or self.scanState or not self.ahOpen or self.house~=r.house or IsShiftKeyDown() then return end
+  if self:MarketFresh(self.house) then self.sv.scanRequest=nil return end
   if not self.db.autoScan or self.db.recovery==false then
     if r.phase=="retry" then
       self:Print("Scan retry ready at the %s AH: click AHDB Scan or run /ahdb scan", r.house)
@@ -108,7 +109,10 @@ recover = function(self)
     end
     return
   end
-  if r.phase=="retry" then self:Scan(false)
+  if r.phase=="retry" then
+    self:CoordinateScan(self.house,function()
+      if request(self)==r and self.db.recovery and self:CanScan() then self:Scan(false) end
+    end)
   elseif r.phase=="fallback" then browseOnly(self) end
 end
 
@@ -121,6 +125,7 @@ local function waitForReply(self,r)
   C_Timer.After(math.max(0,r.deadline-GetServerTime()),function()
     if self.sv.scanRequest~=r or self.scanState~="waiting" then return end
     self.scanState=nil
+    self:GuildScanSignal("F",r.house)
     if r.attempt==1 and GetServerTime()-(tonumber(r.previous) or 0)>=SCAN_COOLDOWN then
       C_CVar.SetCVar(LAST_SCAN_CVAR,r.previous)
       self:ScheduleReady()
@@ -169,6 +174,7 @@ function ADB:Scan(force)
   unfinished[r.key]=nil
   waitForReply(self,r)
   self:Debug("%s of the %s AH started...",retry and "retry" or "full scan",self.house)
+  self:GuildScanSignal("S",self.house)
   C_AuctionHouse.ReplicateItems()
 end
 
@@ -196,7 +202,9 @@ ADB:On("AUCTION_HOUSE_SHOW", function(self)
   if r and r.house==self.house and (r.phase=="retry" or r.phase=="fallback") then
     recover(self)
   elseif self.db.autoScan and self:CanScan() and not (self.MarketFresh and self:MarketFresh(self.house)) then
-    self:Scan()
+    self:CoordinateScan(self.house,function()
+      if self:CanScan() and not self:MarketFresh(self.house) then self:Scan() end
+    end)
   elseif unfinished[key] then
     local ts = unfinished[key]
     unfinished[key] = nil
@@ -398,6 +406,7 @@ function ADB:ReadReplicate()
   local i = 0
   local function step()
     local function interrupted()
+      self:GuildScanSignal("F",self.scanHouseName)
       checkpoint(self)
       pending, self.scanState = nil, nil
       if self.sv.scanRequest then self.sv.scanRequest.phase="fallback" end
@@ -579,6 +588,7 @@ end
 
 -- Error while recording the scan: say so (with the item being recorded, if any) instead of staying "in progress".
 function ADB:ScanFailed(e, err)
+  self:GuildScanSignal("F",self.scanHouseName)
   self.scanState = nil
   if self.sv.scanRequest and self.sv.scanRequest.phase == "reading" then
     self.sv.scanRequest.phase = "fallback"

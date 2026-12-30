@@ -65,6 +65,7 @@ local opened
 Settings={RegisterCanvasLayoutCategory=function() return {GetID=function() return 123 end} end,
   RegisterAddOnCategory=noop,OpenToCategory=function(id) opened=id end}
 function A:TrackerMode() return "AH only" end
+function A:GuildContributors() return {} end
 function A:GuildStatus() return "Disabled" end
 local delayed,combat
 C_Timer={After=function(_,fn) delayed=fn end}

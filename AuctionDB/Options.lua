@@ -76,7 +76,7 @@ local function build()
       end)
 
     end
-    local choice,freshness
+    local choice,freshness,contributors
     if name=="Scanning" then
       freshness=cycle(241,function() return A.db.freshMinutes end,{10,15,30,0,5},function(v) A:SetOption("freshMinutes",v) end)
       choice=cycle(205,function() return A.db.scanWait end,{1,2,3,4,5,6},function(v) A:SetOption("scanWait",v) end)
@@ -84,6 +84,34 @@ local function build()
       choice=cycle(42,function() return A:TrackerMode() end,{"Off","AH only","Always"},
         function(v) A:SetTrackerMode(v=="Always" and "always" or v=="AH only") end)
     elseif name=="Advanced" then
+      local selected,index,rows=nil,1,{}
+      local name=label(page,0,241,"GameFontNormal")
+      name:SetWidth(340)
+      local function move(offset)
+        index=index+offset
+        selected=nil
+        page.refresh()
+      end
+      local prev=button(page,0,270,48,"<",function() move(-1) end)
+      local nextBtn=button(page,52,270,48,">",function() move(1) end)
+      local action=button(page,110,270,150,"Block prices",function()
+        local row=rows[index]
+        if not row then return end
+        if row.blocked then A.commands.unblock.fn(A,row.name) else A:BlockGuild(row.name) end
+        page.refresh()
+      end)
+      contributors=function()
+        rows=A:GuildContributors()
+        for i,row in ipairs(rows) do if row.name:lower()==selected then index=i break end end
+        index=math.max(1,math.min(#rows,index))
+        local row=rows[index]
+        selected=row and row.name:lower()
+        name:SetText(row and ("%d/%d   %s   %s"):format(index,#rows,row.name,row.age) or "No contributors")
+        prev:SetEnabled(index>1)
+        nextBtn:SetEnabled(index<#rows)
+        action:SetEnabled(row~=nil)
+        action:SetText(row and row.blocked and "Unblock prices" or "Block prices")
+      end
       local elapsed=0
       page:SetScript("OnUpdate",function(_,dt)
         elapsed=elapsed+dt
@@ -111,8 +139,8 @@ local function build()
         choice:SetText("Full scan timeout   "..A.db.scanWait.." min")
       elseif name=="Advanced" then
         local status,latest=A:GuildStatus()
-        info:SetText("|cffffd100Guild prices|r   "..status..(latest and "\n"..latest or "")..
-          "\n\nShare full scan prices for this faction. Guild prices stay separate from your own history.")
+        info:SetText("|cffffd100Guild prices|r   "..status..(latest and "\n"..latest or ""))
+        contributors()
       elseif name=="Data" then info:SetText(A:StorageSummary())
       elseif name=="General" then info:SetText("/ahreforged opens the database.   /ahdb help lists commands.") end
     end

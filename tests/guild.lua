@@ -220,3 +220,97 @@ local late=client("Late",{guildPrices=true,guildCache=expired})
 late:enable(true)
 assert(not late.char.guildCache and not late:GuildPrices("Alliance"))
 print("secondary scan and expiration checks passed")
+
+-- Two AH opens in the same frame should elect a single scanner.
+local function member(name,group)
+  local v=client(name)
+  v.guild=group
+  v.house="Alliance"
+  v.db.autoScan=true
+  v.ahOpen=true
+  v:enable(true)
+  function v:attempt()
+    self:CoordinateScan(self.house,function()
+      self.started=(self.started or 0)+1
+      self:GuildScanSignal("S",self.house)
+    end)
+  end
+  return v
+end
+local one,two=member("Alan","Coordination"),member("Bea","Coordination")
+one:attempt()
+two:attempt()
+advance(4)
+assert(one.started==1 and not two.started)
+one:scan(100,math.floor(now))
+advance(18)
+assert(two:MarketFresh("Alliance") and not two.started)
+local roster=two:GuildContributors()
+assert(#roster==1 and roster[1].name=="Alan")
+local three,four=member("Cat","Recovery"),member("Don","Recovery")
+three:attempt()
+four:attempt()
+advance(4)
+assert(three.started and not four.started)
+three:GuildScanSignal("F","Alliance")
+advance(4)
+assert(four.started==1)
+local quit=member("Ellie","TestClose")
+quit:attempt()
+quit:Fire("AH_CLOSED")
+advance(4)
+assert(not quit.started)
+local old,new,receiver=member("Old","Failover"),member("New","Failover"),member("Reader","Failover")
+old:scan(100,math.floor(now)-80)
+new:scan(7800,math.floor(now)-10)
+advance(7)
+assert(receiver.guildStats.rx>0 and not receiver.char.guildCache)
+new.closed=true
+advance(21)
+assert(receiver.char.guildCache and receiver.char.guildCache.name=="Old")
+print("election, cancellation, failover and contributors passed")
+
+-- A newer announcement must not discard a healthy final window.
+local main,later,viewer=member("Main","Finish"),member("Later","Finish"),member("Viewer","Finish")
+local stamp=math.floor(now)
+main:scan(7800,stamp)
+for i=1,80 do
+  advance(1)
+  if viewer.guildStats.rx>=140 then break end
+end
+assert(viewer.guildStats.rx>=140 and not viewer.char.guildCache)
+later:scan(100,math.floor(now))
+local sawFirst=false
+for i=1,50 do
+  advance(.5)
+  if viewer.char.guildCache and viewer.char.guildCache.name=="Main" then sawFirst=true end
+end
+assert(sawFirst and viewer.char.guildCache.name=="Later")
+-- A stalled commodity pass publishes a first version, then corrects it.
+local pub,sub=member("Pub","Totals"),member("Sub","Totals")
+local t=math.floor(now)
+pub.h.scans={{t}}
+pub.h.items={[1]=t..",100,150,20"}
+pub.scanState="totals"
+pub:Fire("SCAN_DATA",{house=pub.h,ts=t})
+advance(25)
+assert(not sub.char.guildCache)
+advance(15)
+assert(sub:LatestPrice(1,"Alliance")[4]==20)
+pub.h.items[1]=t..",100,150,45"
+pub:Fire("SCAN_TOTALS",{house=pub.h,ts=t})
+advance(12)
+assert(sub:LatestPrice(1,"Alliance")[4]==45)
+print("late replacement and delayed commodity update passed")
+-- Resume the same snapshot after a short outage, with no second full send.
+local source,sink=member("Source","Resume"),member("Sink","Resume")
+source:scan(7800,math.floor(now))
+advance(8)
+assert(sink.guildStats.rx>0 and not sink.char.guildCache)
+source.raid,source.combat=true,true
+advance(16)
+assert(sink.guildStats.stopped>0)
+source.raid,source.combat=false,false
+advance(110)
+assert(sink.char.guildCache and source.guildStats.repeated==0)
+print("partial transfer resumed without duplicate packets")

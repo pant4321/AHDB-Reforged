@@ -74,3 +74,14 @@ a:Send("Friend","H","1",string.rep("x",300))
 assert(table.concat(priority,",")=="BULK,NORMAL,NORMAL,NORMAL")
 pending[1](nil,true)
 print("CTL priorities and whisper splitting passed")
+-- An interrupted request must not retry when a guild scan arrived while away.
+UnitFactionGroup=function() return "Alliance" end
+IsShiftKeyDown=function() return false end
+a.db.autoScan=true
+function a:MarketFresh(h) return h=="Alliance" end
+for _,phase in ipairs({"retry","fallback"}) do
+  a.sv.scanRequest={house="Alliance",key="Alliance",started=now-30,phase=phase}
+  a.events.AUCTION_HOUSE_SHOW(a)
+  assert(not a.sv.scanRequest and not a.scanState)
+end
+print("fresh scan supersedes interrupted recovery")

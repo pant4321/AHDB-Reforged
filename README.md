@@ -25,14 +25,14 @@ Use `/ahdb craft` or **AHDB Leveling** to open the Professions tab. Use `/ahdb s
 
 AHDB asks once per character whether to share prices. If you opt in without a guild, sharing starts when you join one. Change your choice in **/ahdb > Advanced** or use `/ahdb guild on` and `/ahdb guild off`.
 
-RC7 can exchange prices with RC5 and RC6. Use RC7 on both ends for faster encoding, removed double pacing, and throttle-state diagnostics. AHDB shares item IDs, minimums, medians and quantities from your latest faction scan over the hidden guild addon channel. Everyone in the guild can receive those broadcasts. AHDB never shares hover activity, shopping lists or sales records.
+Use RC10 on both clients for automatic scan coordination. Older clients can still exchange protocol 3 snapshots. AHDB shares item IDs, minimums, medians and quantities from your latest faction scan over the hidden guild addon channel. Everyone in the guild can receive those broadcasts. AHDB never shares hover activity, shopping lists or sales records.
 
 Check progress with `/ahdb guild`. The first transfer is a compressed snapshot. If both clients have the same starting prices, the next scan can send just the changed fields and removed items. Otherwise AHDB sends a fresh snapshot. It checks the result before replacing your last good prices. Completed snapshots last up to 24 hours. RC4 caches lack a sender and are discarded on upgrade.
 
 A **G** in the browser or **Guild AH** on a tooltip means the guild price is newer. Crafting costs and shopping lists use it too. Your own price history, suffix-specific gear and neutral AH stay separate. Only original scanners publish. Guildmates can report inaccurate prices, so check listings before trading.
 
 - **Scanning** skips automatic scans when a full personal scan or verified guild snapshot is under 10 minutes old. Choose 5, 10, 15, 30 minutes or always scan when ready. The server cooldown still applies to manual scans.
-- **Diagnostics** shows this session's transferred payload and the last received update. Transfers pause during combat and raids. AHDB sends more slowly inside instances.
+- **Diagnostics** shows this session's transferred payload and the last received update. Transfers pause during raid combat. AHDB sends more slowly inside instances.
 - `/ahdb untrust <name>` removes that character from your trust list, blocks guild prices from them on this character and clears their current snapshot. Use `/ahdb blocked` and `/ahdb unblock <name>` to manage blocks. Older trusted whisper history has no source tags and remains in personal history.
 - Turning sharing off clears your guild cache. You can rejoin later without losing personal scans.
 
@@ -53,6 +53,13 @@ Run `python installer/package.py` to build the Forever ZIP in dist. On Windows r
 The GitHub workflow builds artifacts on manual dispatch or version tags matching the TOC with a leading v. Attach the inner Forever ZIP to a release manually. Publishing and distribution project registration are separate steps.
 
 
-## RC9 networking
+## Guild networking
 
 A guild member can request a snapshot even if their earlier announcement was missed. The sender checks the guild channel, sender block list, destination, snapshot and packet range. Each requester has a short cooldown. ChatThrottleLib handles all addon traffic. Only market data packets use BULK priority.
+
+
+When several guildmates open the AH, RC10 waits two seconds for scan claims. A guildmate's active scan can delay an automatic scan for up to 75 seconds. Waiting for a fresh transfer is capped at two minutes from opening the AH. Only completed, verified prices count toward freshness. Manual scans remain available subject to the usual cooldown.
+
+A scan waiting on commodity totals can publish after 30 seconds. Later corrections can follow as a delta. Receivers try another available sender after three unanswered requests. An active transfer at least 75% complete can finish before switching. AHDB keeps one interrupted transfer in memory for up to 90 seconds and resumes only with a matching sender, snapshot and base. Reloading clears incomplete transfers.
+
+Under Advanced, use the arrows to review contributors and their scan ages. Block prices clears that player's current guild snapshot. Unblock prices lets them contribute again. These buttons affect guild prices only.
