@@ -4,12 +4,7 @@ local win, updateSidebar, closeDetail, panel
 -- Keep names and ordering across opens. Prices stay in the authoritative history.
 local cache
 local function price(row)
-  local p,isBrowse,isGuild
-  if A.LatestPrice then
-    p,isBrowse,isGuild=A:LatestPrice(row.id,cache.house)
-  else
-    p=A:LastPrice(row.id,cache.house)
-  end
+  local p,isBrowse,isGuild=A:LatestPrice(row.id,cache.house)
   row.guild=isGuild
   row.ts,row.qty,row.browse=p and p[1],p and p[4],isBrowse or nil
   row.price=p and p[2]>0 and p[2] or nil
@@ -518,11 +513,15 @@ function A:ToggleMarket()
   win:Show()
   selectMode(win,1)
 end
-function A:OpenShopping()
+function A:OpenMarketTab(mode)
   win=win or build()
   win:Show()
-  selectMode(win,4)
+  selectMode(win,mode)
 end
+function A:RefreshMarketTab(mode)
+  if win and win:IsShown() and win.mode==mode then selectMode(win,mode,true) end
+end
+function A:OpenShopping() self:OpenMarketTab(4) end
 SLASH_AHDBMARKET1="/ahreforged"
 SlashCmdList.AHDBMARKET=function() A:ToggleMarket() end
 A:AddCommand("market",function() A:ToggleMarket() end,"market - saved auction prices")

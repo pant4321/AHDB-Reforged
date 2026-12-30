@@ -119,7 +119,6 @@ function A:Diagnostics(compact)
       add("Transfers: %d stopped, %d rejected",g.stopped,g.rejected)
       if (g.ignored or 0)>0 then add("Ignored requests: %d (%s)",g.ignored,g.ignoreReason or "?") end
       if g.reason then add("Last interruption: %s",g.reason) end
-      if g.throttles>0 then add("Direct send throttles: %d",g.throttles) end
       add("Last encode: %.2fs, decode: %.2fs",g.encode or 0,g.decode or 0)
       if self.GuildProgress then add("Guild sync: %s",self:GuildProgress()) end
     end

@@ -11,7 +11,6 @@
 local _, ADB = ...
 
 local PREFIX = "AHDB"
-local SPACING = 0.25 -- seconds between our messages (addon messages are throttled)
 local PART = 230 -- payload bytes per message (255 max)
 local TIMEOUT = 60 -- seconds before giving up on an answer
 local HOUSES = {"Alliance", "Horde", "Neutral"}
@@ -20,7 +19,6 @@ ADB.peers = {} -- trusted characters heard from: full name -> {ah = open AH hous
 
 local handlers = {}
 local groupHandlers = {}
-local queue, sending = {}, false
 local lastSent = {} -- name -> GetTime() of our last message to them
 local checking = {} -- lower case name -> true while waiting for an answer to /ahdb trust
 local partial = {} -- sender;type;id -> {parts, got, t}
@@ -38,102 +36,35 @@ function ADB:NewMessageID()
   return self.B36(seq)
 end
 
-local function resultName(r)
-  for k, v in pairs(Enum.SendAddonMessageResult) do if v == r then return k end end
-  return tostring(r)
+-- CTL owns pacing and retries. Give discovery and whispers their own NORMAL
+-- queues so they do not sit behind a snapshot's BULK packets.
+function ADB:Send(to,kind,id,payload,what)
+  local n=math.max(1,math.ceil(#payload/PART))
+  local function sent(_,ok)
+    if ok then lastSent[to]=GetTime() end
+  end
+  for i=1,n do
+    local msg=("%s;%s;%d/%d;%s"):format(kind,id,i,n,payload:sub((i-1)*PART+1,i*PART))
+    ChatThrottleLib:SendAddonMessage("NORMAL",PREFIX,msg,"WHISPER",to,nil,sent)
+  end
+  self:Debug("to %s: %s (%d packets)",to,what or kind,n)
 end
 
-local pumping = false
-local function pump()
-  if pumping then return end
-  pumping = true
-  while true do
-    local m = queue[1]
-    while m and m.scope and not ADB:GuildSendAllowed(m.scope,not m[3] and m[1]) do
-      table.remove(queue,1)
-      m=queue[1]
-    end
-    if not m then
-      sending = false
-      pumping = false
-      return
-    end
-    if m.scope and ChatThrottleLib and ChatThrottleLib.version>=32 then
-      table.remove(queue,1)
-      local bulk=m[2]:sub(1,1)=="K"
-      local inInst=IsInInstance and IsInInstance()
-      local delay=(bulk and inInst) and 0.5 or 0
-      local submitted=GetTime()
-      local syncDone=false
-      local calling=true
-      ChatThrottleLib:SendAddonMessage("BULK",PREFIX,m[2],m[3],nil,"AHDBGuild",function(_,ok)
-        local wait=GetTime()-submitted
-        if m.done then m.done(ok,wait,delay) end
-        if calling then
-          syncDone=true
-          return
-        end
-        if ok and delay==0 then
-          pump()
-        else
-          C_Timer.After(ok and delay or 1,pump)
-        end
-      end)
-      calling=false
-      if not syncDone then
-        -- Allow multiple queued guild packets in CTL outside instances; keep sending=true until drained.
-        if queue[1] and queue[1].scope and not inInst then
-          -- Continue loop to hand next queued packet straight to CTL's FIFO pipe.
-        else
-          pumping = false
-          return
-        end
-      end
-    else
-      local r
-      if m[3] then
-        r = C_ChatInfo.SendAddonMessage(PREFIX, m[2], m[3])
-      else
-        r = C_ChatInfo.SendAddonMessage(PREFIX, m[2], "WHISPER", m[1])
-      end
-      if r == Enum.SendAddonMessageResult.AddonMessageThrottle then
-        if m.scope then ADB.guildStats.throttles=ADB.guildStats.throttles+1 end
-        pumping = false
-        C_Timer.After(1, pump)
-        return
-      end
-      table.remove(queue, 1)
-      if not m[3] then lastSent[m[1]] = GetTime() end
-      if r ~= Enum.SendAddonMessageResult.Success then ADB:Debug("message to %s not sent: %s", m[1], resultName(r)) end
-      if m.done then m.done(r==Enum.SendAddonMessageResult.Success) end
-      pumping = false
-      C_Timer.After(SPACING, pump)
-      return
-    end
+function ADB:SendGroup(channel,kind,payload,what,scope,done)
+  if scope and not self:GuildSendAllowed(scope) then return end
+  local bulk=kind=="K"
+  local delay=bulk and IsInInstance and IsInInstance() and 0.5 or 0
+  local start=GetTime()
+  local function sent(_,ok)
+    if not done then return end
+    local wait=GetTime()-start
+    local function finish() done(ok,wait,delay) end
+    -- CTL can call back synchronously. Refill the bounded window on the next frame.
+    C_Timer.After(ok and delay or 1,finish)
   end
-end
-
--- what: for the debug log
-function ADB:Send(to, kind, id, payload, what, scope)
-  local n = math.max(1, math.ceil(#payload / PART))
-  for i = 1, n do
-    queue[#queue + 1] = {to, ("%s;%s;%d/%d;%s"):format(kind, id, i, n, payload:sub((i - 1) * PART + 1, i * PART)), scope=scope}
-  end
-  self:Debug("to %s: %s%s", to, what or kind, n > 1 and (" (%d messages)"):format(n) or "")
-  if not sending then
-    sending = true
-    pump()
-  end
-end
-
--- One short message on a party / raid / guild channel.
-function ADB:SendGroup(channel, kind, payload, what, scope, done)
-  queue[#queue + 1] = {channel, ("%s;0;1/1;%s"):format(kind, payload), channel, scope=scope, done=done}
-  self:Debug("to %s: %s", channel, what or kind)
-  if not sending or (scope and ChatThrottleLib and ChatThrottleLib.version>=32 and not (IsInInstance and IsInInstance())) then
-    sending = true
-    pump()
-  end
+  self:Debug("to %s: %s",channel,what or kind)
+  ChatThrottleLib:SendAddonMessage(bulk and "BULK" or "NORMAL",PREFIX,
+    kind..";0;1/1;"..payload,channel,nil,bulk and "AHDBMarket" or nil,sent)
 end
 
 -- self.trusted = sv.trust[our faction] (whispers don't cross factions): lower case name -> name (as typed, then as
@@ -223,7 +154,6 @@ local function offline(self, name)
     self:Print("%s isn't online (or the name is misspelled)", name)
   end
   self.peers[name] = nil
-  for i = #queue, 1, -1 do if queue[i][1] == name then table.remove(queue, i) end end
   for qid, q in pairs(pending) do if q.peer == name then pending[qid] = nil end end
   self:Fire("PEERS_CHANGED")
 end

@@ -27,7 +27,7 @@ end
 
 local restoring,previous
 local stats={sent=0,received=0,tx=0,rx=0,retries=0,duplicates=0,repeated=0,
-  failed=0,throttles=0,queue=0,peak=0,paused=0,rejected=0,stopped=0,slow=0,ignored=0}
+  failed=0,queue=0,peak=0,paused=0,rejected=0,stopped=0,slow=0,ignored=0}
 local function sameName(a,b)
   if not a or not b then return false end
   a,b=a:lower(),b:lower()
@@ -188,12 +188,11 @@ local function publish(first,last,base,data)
       sending=nil
       return
     end
-    local useCTL=ChatThrottleLib and ChatThrottleLib.version>=32
     local inInst=IsInInstance and IsInInstance()
-    local limit=(useCTL and not inInst) and CTL_WINDOW or 1
+    local limit=not inInst and CTL_WINDOW or 1
     stats.window=limit
     if GetFramerate then stats.fps=math.floor(GetFramerate()+0.5) end
-    if useCTL and ChatThrottleLib.avail then stats.ctlAvail=math.floor(ChatThrottleLib.avail) end
+    if ChatThrottleLib.avail then stats.ctlAvail=math.floor(ChatThrottleLib.avail) end
     while sending==job and job.pos<=job.last and job.inflight<limit do
       if s~=offer or not fresh(s.ts) or paused() then
         sending=nil
@@ -252,11 +251,13 @@ listen("P",function(sender,payload)
   end
 end)
 
+local lastRequest={}
 listen("D",function(sender,payload)
   local name,ts,hash,base,first,last=payload:match("^([^,]+),(%d+),(%d+),(%d+),(%d+),(%d+)$")
   if not name then return end
   first,last,base=tonumber(first),tonumber(last),tonumber(base)
-  if not paused() and peers[sender] and peers[sender].expires>GetTime()
+  if blocked(sender,rosterGUID(sender)) then return ignoreD("blocked") end
+  if not paused()
       and incoming and sameName(name,incoming.name) and tonumber(hash)==incoming.hash and base==incoming.baseID
       and first==incoming.missing and last>=first and last<=incoming.n then
     incoming.window=last
@@ -264,8 +265,6 @@ listen("D",function(sender,payload)
   end
   if not sameName(name,A.myName) then return end
   if paused() then return ignoreD("paused") end
-  if not peers[sender] then return ignoreD("no peer") end
-  if peers[sender].expires<=GetTime() then return ignoreD("peer expired") end
   if not offer then return ignoreD("no offer") end
   if sending then
     if GetTime()-(sending.lastActive or 0)>=30 then
@@ -277,6 +276,9 @@ listen("D",function(sender,payload)
   if tonumber(ts)~=offer.ts or tonumber(hash)~=offer.hash then return ignoreD("stale offer") end
   local data=base==0 and offer.data or base==offer.base and offer.delta
   if not data or first<1 or last<first or last-first>=48 or last>length(data) then return ignoreD("bad range") end
+  local now=GetTime()
+  if now<(lastRequest[sender] or 0) then return ignoreD("cooldown") end
+  lastRequest[sender]=now+0.75
   publish(first,last,base,data)
 end)
 
@@ -373,6 +375,7 @@ listen("K",function(sender,payload)
 end)
 
 local function upkeep()
+  for name,untilTime in pairs(lastRequest) do if untilTime<=GetTime() then lastRequest[name]=nil end end
   sync()
   if scope then
     if incoming and paused() then stats.paused=stats.paused+1 end

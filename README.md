@@ -19,6 +19,8 @@ Before downgrading, use `/ahdb storage legacy` and exit immediately if the expor
 - Hover over profession recipes for cost and minimum price. Right-click to add materials to a list. Set the tracker to Off, AH only or Always.
 - Chat answers, peer price requests, trusted live searches and scan-ready alerts start disabled on new installations. Upgrades preserve existing choices.
 
+Use `/ahdb craft` or **AHDB Leveling** to open the Professions tab. Use `/ahdb sales` or **AHDB Sales** to open Sales. Both tabs use the same filters and prices as `/ah`.
+
 ## Guild prices
 
 AHDB asks once per character whether to share prices. If you opt in without a guild, sharing starts when you join one. Change your choice in **/ahdb > Advanced** or use `/ahdb guild on` and `/ahdb guild off`.
@@ -49,3 +51,8 @@ Guild transfers use the bundled public-domain ChatThrottleLib v32 by Mikk.
 Run `python installer/package.py` to build the Forever ZIP in dist. On Windows run `python installer/build.py` for the installer and `installer/test.ps1` to test it in a temporary directory. With Python and lupa installed, run `python tests/run.py` from the repository root. The tests emulate WoW compression with raw DEFLATE and Base64.
 
 The GitHub workflow builds artifacts on manual dispatch or version tags matching the TOC with a leading v. Attach the inner Forever ZIP to a release manually. Publishing and distribution project registration are separate steps.
+
+
+## RC9 networking
+
+A guild member can request a snapshot even if their earlier announcement was missed. The sender checks the guild channel, sender block list, destination, snapshot and packet range. Each requester has a short cooldown. ChatThrottleLib handles all addon traffic. Only market data packets use BULK priority.

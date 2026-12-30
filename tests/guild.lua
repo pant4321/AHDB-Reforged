@@ -27,7 +27,8 @@ local function client(name,sv)
     for _,b in ipairs(clients) do
       if not b.closed and a.guild==b.guild and b~=a then
         local msg=text
-        if b.myName=="Alice" and msg:match("^K;") then
+        if b.ignoreHello and text:match("^P;") then msg=nil end
+        if msg and b.myName=="Alice" and msg:match("^K;") then
           if drop then drop=false msg=nil
           elseif corrupt then msg=msg:gsub(".$","!") end
         end
@@ -49,6 +50,13 @@ local function client(name,sv)
     C_Timer={After=function(delay,fn) timers[#timers+1]={at=now+math.max(.01,delay),fn=fn,owner=a} end},
     C_ChatInfo={SendAddonMessage=deliver},wipe=function(t) for k in pairs(t) do t[k]=nil end end
   },{__index=_G})
+  env.ChatThrottleLib={version=32,SendAddonMessage=function(_,priority,prefix,msg,ch,to,queue,cb)
+    assert(priority==(msg:match("^K;") and "BULK" or "NORMAL"))
+    local function attempt()
+      if deliver(prefix,msg,ch)==1 then env.C_Timer.After(1,attempt) else cb(nil,true) end
+    end
+    env.C_Timer.After(.25,attempt)
+  end}
   a.env=env
   env.InCombatLockdown=function() return a.combat end
   env.IsInRaid=function() return a.raid end
@@ -85,6 +93,7 @@ local function client(name,sv)
 end
 
 local a,b,c,d=client("Alice"),client("Bob"),client("Claire"),client("Dan")
+b.ignoreHello=true -- neither requester ever appears in the publisher peer table
 local first=199990
 b:scan(7800,first)
 a:enable(true)
@@ -94,6 +103,7 @@ advance(20)
 assert(not a:GuildPrices("Alliance") and not c:GuildPrices("Alliance"))
 assert(not drop and not throttle)
 advance(260)
+assert(b.guildStats.tx>0)
 assert(a.char.guildCache and c.char.guildCache and not d.char.guildCache)
 assert(not a:LastPrice(1,"Alliance") and not a:GuildPrices("Neutral"))
 for i=1,7800 do
@@ -102,7 +112,7 @@ for i=1,7800 do
 end
 print("7800 items, 2 receivers, one dropped packet, messages",sent,"saved bytes",#a.char.guildCache.data)
 assert(sent<900)
-assert(b.guildStats.throttles==1 and b.guildStats.repeated==1)
+assert(b.guildStats.repeated==1)
 assert(a.guildStats.retries>=1)
 assert(c.guildStats.duplicates>=1)
 assert(not a:Diagnostics():find("Bob"))
@@ -157,7 +167,7 @@ local x,y=client("Seller"),client("Buyer")
 for _,v in ipairs({x,y}) do
   v.guild="Guild2"
   v.env.ChatThrottleLib={version=32,SendAddonMessage=function(_,priority,prefix,msg,ch,target,queue,cb)
-    assert(priority=="BULK" and ch=="GUILD")
+    assert(priority==(msg:match("^K;") and "BULK" or "NORMAL") and ch=="GUILD")
     v.env.C_Timer.After(v.latency or .02,function() cb(nil,v.env.C_ChatInfo.SendAddonMessage(prefix,msg,ch)==0) end)
   end}
 end

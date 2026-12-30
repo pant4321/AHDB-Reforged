@@ -49,7 +49,7 @@ local function estimate(id, saved)
   local house = A:PlayerHouse()
   local total, missing, oldest, unpriced = 0, 0, nil, unknown
   for item, qty in pairs(needs) do
-    local p = (A.LatestPrice and A:LatestPrice(item, house)) or A:LastPrice(item, house)
+    local p = A:LatestPrice(item, house)
     local owned = C_Item.GetItemCount(item, false, false, false) or 0
     local need = math.max(0, qty - owned)
     if p and p[2] > 0 then
@@ -88,97 +88,6 @@ local function addCraft(tt, id, info)
   end
   if cost.oldest then tt:AddLine("Oldest AH price  "..A:Age(cost.oldest).." ago",.7,.7,.7) end
   return true
-end
-
--- A shared, paged window, independent of the auction house.
-local panel
-local function newPanel()
-  local f = CreateFrame("Frame", "AHDBEconomyFrame", UIParent, "BackdropTemplate")
-  f:SetSize(492, 396)
-  f:SetPoint("CENTER", UIParent, "CENTER", 170, 0)
-  f:SetFrameStrata("DIALOG")
-  f:SetClampedToScreen(true)
-  f:SetMovable(true)
-  f:EnableMouse(true)
-  f:RegisterForDrag("LeftButton")
-  f:SetScript("OnDragStart", f.StartMoving)
-  f:SetScript("OnDragStop", f.StopMovingOrSizing)
-  local bg=f:CreateTexture(nil,"BACKGROUND")
-  bg:SetPoint("TOPLEFT",7,-7)
-  bg:SetPoint("BOTTOMRIGHT",-7,7)
-  bg:SetColorTexture(0.055,0.044,0.035,1)
-  f:SetBackdrop({edgeFile="Interface/DialogFrame/UI-DialogBox-Border", edgeSize=24})
-  table.insert(UISpecialFrames, "AHDBEconomyFrame")
-  local close = CreateFrame("Button",nil,f,"UIPanelCloseButton")
-  close:SetPoint("TOPRIGHT",-5,-5)
-  local function label(x,y,w,font,align,parent)
-    local l=(parent or f):CreateFontString(nil,"OVERLAY",font or "GameFontHighlight")
-    l:SetPoint("TOPLEFT",x,y)
-    l:SetWidth(w)
-    l:SetWordWrap(false)
-    l:SetJustifyH(align or "LEFT")
-    return l
-  end
-  f.title=label(22,-20,420,"GameFontNormalLarge")
-  f.note=label(22,-46,450,"GameFontHighlightSmall")
-  f.body=CreateFrame("Frame",nil,f)
-  f.body:SetSize(492,340)
-  local function row(y,font)
-    return {label(30,y,187,font,nil,f.body),label(220,y,120,font,"RIGHT",f.body),label(344,y,124,font,"RIGHT",f.body)}
-  end
-  f.head=row(-72,"GameFontNormal")
-  f.rows={}
-  for i=1,11 do f.rows[i]=row(-76-22*i) end
-  f.add={}
-  for i=1,11 do
-    local index=i
-    local b=CreateFrame("Button",nil,f.body,"UIPanelButtonTemplate")
-    b:SetSize(20,20)
-    b:SetPoint("TOPLEFT",6,-72-22*i)
-    b:SetText("+")
-    b:SetScript("OnClick",function()
-      local r=f.data[(f.page-1)*11+index]
-      if r and r.recipe then A:ShoppingPrompt(nil,r.name,r.recipe) end
-    end)
-    f.add[i]=b
-  end
-  f.pageText=label(165,-359,160,"GameFontNormal","CENTER")
-  local function nav(text,x,delta)
-    local b=CreateFrame("Button",nil,f,"UIPanelButtonTemplate")
-    b:SetSize(100,22)
-    b:SetPoint("TOPLEFT",x,-353)
-    b:SetText(text)
-    b:SetScript("OnClick",function() f.page=f.page+delta f:Refresh() end)
-    return b
-  end
-  f.prev=nav("Previous",20,-1)
-  f.next=nav("Next",370,1)
-  function f:Refresh()
-    local pages=math.max(1,math.ceil(#self.data/11))
-    self.page=math.max(1,math.min(self.page,pages))
-    for i,cells in ipairs(self.rows) do
-      local r=self.data[(self.page-1)*11+i]
-      self.add[i]:SetShown(r and r.recipe~=nil or false)
-      for j,l in ipairs(cells) do l:SetText(r and r[j] or "") end
-    end
-    self.prev:SetEnabled(self.page>1)
-    self.next:SetEnabled(self.page<pages)
-    self.pageText:SetText(("%d / %d"):format(self.page,pages))
-  end
-  return f
-end
-local function display(mode,title,note,head,data)
-  panel=panel or newPanel()
-  if panel.mode~=mode or not panel:IsShown() then panel.page=1 end
-  panel.mode, panel.data=mode,data
-  panel.title:SetText(title)
-  panel.note:SetText(note)
-  local offset=note=="" and 22 or 0
-
-  panel.body:SetPoint("TOPLEFT",panel,"TOPLEFT",0,offset)
-  for i,c in ipairs(panel.head) do c:SetText(head[i]) end
-  panel:Refresh()
-  panel:Show()
 end
 
 local open, byOutput, known = false, {}, {}
@@ -222,15 +131,14 @@ local function saveRecipes()
   end
 end
 function A:MarketRecipes()
-  if open then saveRecipes() end
   local house=A:PlayerHouse()
-  local cut=A.AuctionCut and A:AuctionCut() or 0.05
+  local cut=A:AuctionCut()
   local rows={}
   for id,spec in pairs(AuctionDBForeverChar.craftBook or {}) do
     local c=estimate(id,spec)
     if c then
       local output=spec.output or c.output
-      local point=output and output>0 and ((A.LatestPrice and A:LatestPrice(output,house)) or A:LastPrice(output,house))
+      local point=output and output>0 and A:LatestPrice(output,house)
       local unitSell=point and point[2]>0 and point[2] or nil
       local sell=unitSell and math.floor(unitSell*c.qty+0.5) or nil
       local profit=(sell and c.total) and (math.floor(sell*(1-cut))-c.total) or nil
@@ -243,40 +151,10 @@ function A:MarketRecipes()
 end
 function A:MarketSales() return AuctionDBForeverChar.saleHistory or {} end
 local function crafts()
-  if not open then return A:Print("Open a profession first.") end
-  indexRecipes()
-  saveRecipes()
-  local rows={}
-  for id,info in pairs(known) do
-    local d=info.relativeDifficulty
-    if d and d>=0 and d<3 then
-      local c=estimate(id)
-      if c then
-        local output=c.output
-        if not output or output==0 then
-          local link=T.GetRecipeItemLink and T.GetRecipeItemLink(id)
-          output=link and tonumber(link:match("item:(%d+)"))
-        end
-        local point=output and ((A.LatestPrice and A:LatestPrice(output,A:PlayerHouse())) or A:LastPrice(output,A:PlayerHouse()))
-        local minimum=point and point[2]
-        local totalMin=minimum and minimum>0 and math.floor(minimum*c.qty+0.5) or nil
-        local label=info.name..qtySuffix(c.qmin,c.qmax)
-        rows[#rows+1]={difficulty(info).."  "..label, c.total and A:Money(c.total) or "Incomplete",
-          totalMin and A:Money(totalMin) or "-",
-          recipe=materials(id),name=label,tier=d, price=c.total or math.huge}
-      end
-    end
-  end
-  table.sort(rows,function(a,b)
-    if a.tier~=b.tier then return a.tier<b.tier end
-    if a.price~=b.price then return a.price<b.price end
-    return a[1]<b[1]
-  end)
-  display("craft","Profession leveling", #rows==0 and "No learned skill-up recipes with material data." or
-    "",
-    {"Recipe","Cost","Min price"},rows)
+  if open then indexRecipes() saveRecipes() end
+  A:OpenMarketTab(3)
 end
-A:AddCommand("craft",crafts,"craft - compare skill-up recipes in the open profession")
+A:AddCommand("craft",crafts,"craft - open the Professions tab")
 
 -- Read completed seller invoices only. Identical sales in one batch retain multiplicity.
 local mailOpen
@@ -285,17 +163,7 @@ local function ledger()
   db.saleHistory=db.saleHistory or {}
   return db.saleHistory
 end
-local function sales()
-  local list,rows,net=ledger(),{},0
-  for i=#list,1,-1 do
-    local r=list[i]
-    net=net+r.net
-    rows[#rows+1]={r.name..(r.qty and " x"..r.qty or ""),date("%b %d %H:%M",r.ts),A:Money(r.net)}
-  end
-  display("sales","Auction sales",#rows==0 and "No sales recorded." or
-    ("%d sales   -   %s net"):format(#rows,A:Money(net)),
-    {"Item","First seen","Net sale"},rows)
-end
+local function sales() A:OpenMarketTab(2) end
 A:AddCommand("sales",sales,"sales - this character's auction sale history")
 local function invoices()
   if not mailOpen or not GetInboxInvoiceInfo then return end
@@ -324,7 +192,7 @@ local function invoices()
       end
     end
   end
-  if changed and panel and panel.mode=="sales" and panel:IsShown() then sales() end
+  if changed then A:RefreshMarketTab(2) end
 end
 local function shortcut(parent,text,fn)
   if not parent or parent.ahdbEconomy then return end
@@ -441,7 +309,9 @@ local function refresh()
     if not open then return end
     clearHover()
     shortcut(ProfessionsFrame or TradeSkillFrame or ProfessionsBookFrame,"AHDB Leveling",crafts)
-    if panel and panel.mode=="craft" and panel:IsShown() then crafts() else indexRecipes() saveRecipes() end
+    indexRecipes()
+    saveRecipes()
+    A:RefreshMarketTab(3)
   end)
 end
 A:On("TRADE_SKILL_SHOW",function()
@@ -460,11 +330,10 @@ A:On("TRADE_SKILL_CLOSE",function()
   watcher:UnregisterEvent("GLOBAL_MOUSE_UP")
   watcher:Hide()
   clearHover()
-  if panel and panel.mode=="craft" then panel:Hide() end
 end)
 A:On("BAG_UPDATE_DELAYED",function()
   if open then
     clearHover()
-    if panel and panel.mode=="craft" and panel:IsShown() then refresh() end
+    refresh()
   end
 end)
