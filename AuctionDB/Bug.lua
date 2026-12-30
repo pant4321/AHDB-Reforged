@@ -117,6 +117,7 @@ function A:Diagnostics(compact)
       add("Pacing: %d instance packets, ~%ds receiving paused",g.slow,g.paused)
       add("Recovery: %d repeat requests, %d resends, %d duplicates",g.retries,g.repeated,g.duplicates)
       add("Transfers: %d stopped, %d rejected",g.stopped,g.rejected)
+      if (g.ignored or 0)>0 then add("Ignored requests: %d (%s)",g.ignored,g.ignoreReason or "?") end
       if g.reason then add("Last interruption: %s",g.reason) end
       if g.throttles>0 then add("Direct send throttles: %d",g.throttles) end
       add("Last encode: %.2fs, decode: %.2fs",g.encode or 0,g.decode or 0)

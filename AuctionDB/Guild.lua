@@ -27,7 +27,18 @@ end
 
 local restoring,previous
 local stats={sent=0,received=0,tx=0,rx=0,retries=0,duplicates=0,repeated=0,
-  failed=0,throttles=0,queue=0,peak=0,paused=0,rejected=0,stopped=0,slow=0}
+  failed=0,throttles=0,queue=0,peak=0,paused=0,rejected=0,stopped=0,slow=0,ignored=0}
+local function sameName(a,b)
+  if not a or not b then return false end
+  a,b=a:lower(),b:lower()
+  if a==b then return true end
+  return a:match("^([^-]+)")==b:match("^([^-]+)")
+end
+local function ignoreD(reason)
+  stats.ignored=(stats.ignored or 0)+1
+  stats.ignoreReason=reason
+  A:Debug("guild: ignored D (%s)",reason)
+end
 local function tick(direction)
   local now=GetTime()
   local last=stats[direction.."Last"]
@@ -166,7 +177,7 @@ end
 local CTL_WINDOW = 3
 local function publish(first,last,base,data)
   local s=offer
-  local job={pos=first,last=last,n=length(data),inflight=0}
+  local job={pos=first,last=last,n=length(data),inflight=0,lastActive=GetTime()}
   sending=job
   local function finish()
     if sending==job and job.pos>job.last and job.inflight==0 then sending=nil end
@@ -196,6 +207,7 @@ local function publish(first,last,base,data)
       local part=data:sub((i-1)*WIDTH+1,i*WIDTH)
       send("K",("%d,%d,%d,%d,%s"):format(s.ts,s.hash,base,i,part),function(ok,wait,delay)
         job.inflight=math.max(0,job.inflight-1)
+        job.lastActive=GetTime()
         stats.queue=stats.queue+(wait or 0)
         stats.peak=math.max(stats.peak,wait or 0)
         if delay==0.5 then stats.slow=stats.slow+1 end
@@ -242,16 +254,29 @@ end)
 
 listen("D",function(sender,payload)
   local name,ts,hash,base,first,last=payload:match("^([^,]+),(%d+),(%d+),(%d+),(%d+),(%d+)$")
-  if not name or paused() or not peers[sender] or peers[sender].expires<=GetTime() then return end
+  if not name then return end
   first,last,base=tonumber(first),tonumber(last),tonumber(base)
-  if incoming and name==incoming.name and tonumber(hash)==incoming.hash and base==incoming.baseID
+  if not paused() and peers[sender] and peers[sender].expires>GetTime()
+      and incoming and sameName(name,incoming.name) and tonumber(hash)==incoming.hash and base==incoming.baseID
       and first==incoming.missing and last>=first and last<=incoming.n then
     incoming.window=last
     nextRequest=GetTime()+4
   end
-  if name~=A.myName or not offer or sending or tonumber(ts)~=offer.ts or tonumber(hash)~=offer.hash then return end
+  if not sameName(name,A.myName) then return end
+  if paused() then return ignoreD("paused") end
+  if not peers[sender] then return ignoreD("no peer") end
+  if peers[sender].expires<=GetTime() then return ignoreD("peer expired") end
+  if not offer then return ignoreD("no offer") end
+  if sending then
+    if GetTime()-(sending.lastActive or 0)>=30 then
+      sending=nil
+    else
+      return ignoreD("busy sending")
+    end
+  end
+  if tonumber(ts)~=offer.ts or tonumber(hash)~=offer.hash then return ignoreD("stale offer") end
   local data=base==0 and offer.data or base==offer.base and offer.delta
-  if not data or first<1 or last<first or last-first>=48 or last>length(data) then return end
+  if not data or first<1 or last<first or last-first>=48 or last>length(data) then return ignoreD("bad range") end
   publish(first,last,base,data)
 end)
 
@@ -301,6 +326,7 @@ request=function()
   s.requested=math.max(s.requested or 0,last)
   s.attempts=s.attempts+1
   nextRequest=now+6
+  if s.attempts>=2 then announce(false) end
   send("D",("%s,%d,%d,%d,%d,%d"):format(s.name,s.ts,s.hash,s.baseID,s.missing,last))
 end
 
@@ -404,10 +430,16 @@ function A:GuildStatus()
   if not AuctionDBForeverChar.guildPrices then return "Disabled" end
   if not IsInGuild() then return "Waiting for guild" end
   if not scope or scope~=current() then return "Looking for guildmates..." end
-  local count=0
-  for _,p in pairs(peers) do if p.expires>GetTime() then count=count+1 end end
+  local count,anyOlder=0,false
+  for _,p in pairs(peers) do
+    if p.expires>GetTime() then
+      count=count+1
+      if p.ts>0 and p.ts<=localScan() then anyOlder=true end
+    end
+  end
   local status=("%d guildmate%s sharing"):format(count,count==1 and "" or "s")
-  local detail=cached and ("%d items, %s ago"):format(cached.count,self:Age(cached.ts)) or "No guild prices saved"
+  local detail=cached and ("%d items, %s ago"):format(cached.count,self:Age(cached.ts)) or
+    (anyOlder and "Your scan is newer" or "No guild prices saved")
   if incoming or sending or paused() then detail=self:GuildProgress()
   elseif cached then detail=detail.." from "..cached.name end
   return status,detail
