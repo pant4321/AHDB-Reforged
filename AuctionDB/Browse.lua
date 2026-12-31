@@ -540,9 +540,6 @@ ADB:AddCommand("stoptotals", function(self) self:StopTotals("stopped manually") 
 ADB:AddCommand("pause", function(self)
   if browse then self:PauseTotals() else self:Print("No active browse scan to pause") end
 end, "pause - pause the current scan until your posts finish")
-ADB:AddCommand("pausesell", function(self)
-  if browse then self:PauseTotals() else self:Print("No active browse scan to pause") end
-end, "pausesell - alias for pause")
 ADB:AddCommand("resume", function(self)
   if browse then self:ResumeTotals() else self:Print("No paused scan to resume") end
 end, "resume - resume a paused scan")

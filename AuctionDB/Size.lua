@@ -36,6 +36,25 @@ local function countConstants(sv)
   return n
 end
 
+-- Drops the item DB entries no kept scan uses: each is 2 constants in the saved file, and WoW can't load one with more
+-- than 262143 (#80).
+local function pruneItemDB(idb, ah)
+  local used = {}
+  for _, scan in ipairs(ah) do for part in (scan.data or ""):gmatch("%S+") do used[part:match("^[^!]+")] = true end end
+  local count, infoCount = 0, 0
+  for key, value in pairs(idb) do
+    if not key:match("^_.*_$") then
+      if used[key] then
+        count = count + 1
+        if value:sub(1, 1) ~= "|" then infoCount = infoCount + 1 end
+      else
+        idb[key] = nil
+      end
+    end
+  end
+  idb._count_, idb._infoCount_ = count, infoCount
+end
+
 -- Drops the oldest recorded scans until under budget, returns the new estimated total and the number dropped.
 local function dropScans(self, total)
   local ah, idb = self.sv.ah, self.sv.itemDB_2
@@ -53,7 +72,7 @@ local function dropScans(self, total)
       if refs[k] == 0 and idb[k] then total = total - 2 end -- the item DB entry's key and value
     end)
   end
-  self:PruneItemDB()
+  pruneItemDB(idb,ah)
   return total, dropped
 end
 

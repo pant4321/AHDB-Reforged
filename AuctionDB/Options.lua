@@ -8,7 +8,7 @@ local sections = {
   {"Tooltips", {"tooltip","Show auction prices"}, {"showHistory","Show price history"}, {"showVendor","Show vendor prices"}},
   {"Shopping"},
   {"Professions", {"craftTips","Show crafting cost and minimum price"}, {"craftClick","Right-click to add to shopping list"}},
-  {"Data", {"recordScans","Keep raw auction records (uses more space)"}},
+  {"Data"},
   {"Advanced", {"guildPrices","Share AH prices with guildmates"}, {"chatAnswers","Answer chat price requests"}, {"askPeers","Ask trusted characters for prices"},
     {"answerLive","Let trusted characters request live searches"}},
   {"Diagnostics"}
@@ -177,7 +177,7 @@ local function offerGuildPrices()
     end
     line(21,"GameFontNormalLarge","AHDB Reforged")
     line(49,"GameFontNormal","Share AH prices with your guild?")
-    line(74,"GameFontHighlight","Share your latest scan with guildmates. Newer guild prices appear in tooltips, the AH browser, crafting costs and shopping lists.")
+    line(74,"GameFontHighlight","Share Quick and Full Scan prices with guildmates using RC12 or newer. Newer guild prices appear in tooltips, the AH browser, crafting costs and shopping lists.")
     prompt.note=line(140,"GameFontHighlightSmall","")
     local function choose(value)
       if AuctionDBForeverChar.guildPrices==nil then A:SetOption("guildPrices",value) end

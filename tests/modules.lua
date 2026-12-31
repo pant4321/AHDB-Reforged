@@ -157,7 +157,7 @@ local full,quick,last=0,0,"0"
 C_CVar.GetCVar=function() return last end
 C_CVar.SetCVar=function(_,v) last=v end
 C_AuctionHouse.ReplicateItems=function() full=full+1 end
-a.Print,a.Detail,a.GuildScanSignal=noop,noop,noop
+a.Print,a.Detail=noop,noop
 a.db.scanWait=2
 function a:BrowseTotals(e)
   assert(e.fallback)

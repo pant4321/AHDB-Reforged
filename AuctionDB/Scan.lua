@@ -135,7 +135,6 @@ local function waitForReply(self,r)
   C_Timer.After(math.max(0,r.deadline-GetServerTime()),function()
     if self.sv.scanRequest~=r or self.scanState~="waiting" then return end
     self.scanState=nil
-    self:GuildScanSignal("F",r.house)
     r.phase="fallback"
     self:Print("No full scan response. Quick Scan can refresh minimum prices.")
     self:Fire("SCAN_STATE")
@@ -174,8 +173,7 @@ function ADB:Scan()
   self:ScheduleReady()
   unfinished[r.key]=nil
   waitForReply(self,r)
-  self:Debug("%s of the %s AH started...","full scan",self.house)
-  self:GuildScanSignal("S",self.house)
+  self:Debug("Full scan of the %s AH started...",self.house)
   C_AuctionHouse.ReplicateItems()
 end
 
@@ -259,8 +257,7 @@ end
 -- at the buyout price didn't buy the auction, and no one else can, AH error HigherBid; seen 2026-11-09),
 -- timeLeft[k] (if bid), idx[k] (replicate index),
 -- mine[k] (true for our own auctions), withBids, byItem, nItems, house, ts; on WoW Forever gear[k] (weapons and armor:
--- random suffixes) and their link[k]; with the record full scans option also link[k] of every auction,
--- allTimeLeft[k], minBid[k], curBid[k]},
+-- random suffixes) and their link[k]},
 -- also passed with the SCAN_DATA internal event, then with SCAN_LINKS once the links are complete (ADB:CompleteLinks).
 
 -- Incomplete lists are observations only. Never publish them as SCAN_DATA.
@@ -386,13 +383,8 @@ function ADB:ReadReplicate()
     mine = {},
     house = self.scanHouse
   }
-  -- suffix prices need the links of the gear, full scan recording (Record.lua) each auction's link, time left, min
-  -- bid and current bid
-  local record = self.db.recordScans
   local suffixes = self.suffixes
-  if suffixes then e.gear = {} end
-  if suffixes or record then e.link = {} end
-  if record then e.allTimeLeft, e.minBid, e.curBid = {}, {}, {} end
+  if suffixes then e.gear,e.link = {},{} end
   pending = e
   e.readTotal, e.readIndex = n, 0
   local getInfo = AH.GetReplicateItemInfo
@@ -402,13 +394,11 @@ function ADB:ReadReplicate()
   local prof = debugprofilestop
   local items, counts, buyouts, bids, topBids, timeLefts, idxs, mines =
     e.item, e.count, e.buyout, e.bid, e.topBid, e.timeLeft, e.idx, e.mine
-  local gears, links, allTimeLefts, minBids, curBids =
-    e.gear, e.link, e.allTimeLeft, e.minBid, e.curBid
+  local gears, links = e.gear, e.link
   local withBids = 0
   local i = 0
   local function step()
     local function interrupted()
-      self:GuildScanSignal("F",self.scanHouseName)
       checkpoint(self)
       pending, self.scanState = nil, nil
       if self.sv.scanRequest then self.sv.scanRequest.phase="fallback" end
@@ -448,13 +438,7 @@ function ADB:ReadReplicate()
         -- the owner is only set on our own auctions (nil for everyone else's)
         if owner and owner ~= "" then mines[k] = true end
         local gear = suffixes and isGear(itemID)
-        if gear then gears[k] = true end
-        if gear or record then links[k] = getLink(idx) end
-        if record then
-          allTimeLefts[k] = timeLefts[k] or getTimeLeft(idx)
-          minBids[k] = minBid or 0
-          curBids[k] = bidAmount or 0
-        end
+        if gear then gears[k],links[k] = true,getLink(idx) end
       end
     end
     i = last + 1
@@ -542,7 +526,7 @@ end
 -- (no suffix).
 function ADB:CompleteLinks(e, done)
   local missing = {}
-  for k = 1, e.n do if not e.link[k] and (e.allTimeLeft or e.gear[k]) then missing[#missing + 1] = k end end
+  for k = 1, e.n do if not e.link[k] and e.gear[k] then missing[#missing + 1] = k end end
   self:Debug("%d auctions without a link yet", #missing)
   local tries = 0
   local function try()
@@ -590,7 +574,6 @@ end
 
 -- Error while recording the scan: say so (with the item being recorded, if any) instead of staying "in progress".
 function ADB:ScanFailed(e, err)
-  self:GuildScanSignal("F",self.scanHouseName)
   self.scanState = nil
   if self.sv.scanRequest and self.sv.scanRequest.phase == "reading" then
     self.sv.scanRequest.phase = "fallback"
@@ -643,7 +626,6 @@ ADB:AddCommand("next", function(self) self:Print(self:ScanStatusText()) end,
                "next - time left before the next full AH scan (also in the minimap button's tooltip)")
 local function fullScanHint(self) self:Print("Click Full Scan above the auction house.") end
 ADB:AddCommand("scan",fullScanHint,"scan - show how to start a full scan")
-ADB:AddCommand("deep",fullScanHint,"deep - alias for scan")
 ADB:AddCommand("browse",function(self)
   if not self.ahOpen then return self:Print("Open the AH first") end
   if self.scanState then return self:Print("%s",self:ScanStatusText()) end
