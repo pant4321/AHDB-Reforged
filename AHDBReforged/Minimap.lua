@@ -21,7 +21,7 @@ local function tooltip(b)
 end
 
 local function build()
-  local b = CreateFrame("Button", "AuctionDBMinimapButton", Minimap)
+  local b = CreateFrame("Button", "AHDBReforgedMinimapButton", Minimap)
   b:SetSize(31, 31)
   b:SetFrameStrata("MEDIUM")
   b:SetFrameLevel(8)
@@ -33,7 +33,7 @@ local function build()
   bg:SetSize(20, 20)
   bg:SetPoint("CENTER", 1, 0) -- the ring (border) is a bit right of the button center
   local icon = b:CreateTexture(nil, "ARTWORK")
-  icon:SetTexture("Interface\\AddOns\\AuctionDB\\AuctionDB")
+  icon:SetTexture("Interface\\AddOns\\AHDBReforged\\AHDBReforged")
   icon:SetSize(20, 20)
   icon:SetPoint("CENTER", 1, 0)
   icon:SetMask("Interface\\CharacterFrame\\TempPortraitAlphaMask") -- round, the square corners hidden

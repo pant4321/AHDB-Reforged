@@ -41,7 +41,7 @@ ADB:Listen("AH_SHOW", function(self)
   label:SetShadowOffset(1, -1)
   bar:EnableMouse(true)
   local function detail()
-    GameTooltip:SetText("AuctionDB")
+    GameTooltip:SetText("AHDBReforged")
     GameTooltip:AddLine(self:ScanProgress() or self:ScanStatusText(), 1, 1, 1)
     GameTooltip:Show()
   end

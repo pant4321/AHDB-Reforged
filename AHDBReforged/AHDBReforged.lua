@@ -12,7 +12,7 @@
    ]] --
 -- AHDB for WoW Forever (single addon, no libraries; includes the BetterVendorPrice tooltip).
 local addonName, ADB = ...
-_G.AuctionDB = ADB
+_G.AHDBReforged = ADB
 
 ADB.prefix = "|cFF99E5FFAHDB Reforged:|r "
 ADB.logName, ADB.slash = "AHDB Reforged", "/ahdb" -- for Bug.lua
@@ -141,7 +141,7 @@ ADB:On("PLAYER_LOGIN", function(self)
   if self.lost then
     self:Print(
       "|cFFFF4040Saved data failed to load.|r Before logging out or using /reload, back up " ..
-        "WTF\\Account\\<account>\\SavedVariables\\AuctionDB.lua. The next save overwrites it. " ..
+        "WTF\\Account\\<account>\\SavedVariables\\AHDBReforged.lua. The next save overwrites it. " ..
         "Check Logs\\FrameXML.log for details.")
   end
   self:Fire("LOGIN")

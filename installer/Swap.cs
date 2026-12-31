@@ -68,17 +68,53 @@ internal static class Swap {
         }
         return false;
     }
+    static void CopySaves(string owner) {
+        CheckFolder(owner);
+        string dir=Join(owner,"SavedVariables");
+        if (!Directory.Exists(dir)) return;
+        CheckFolder(dir);
+        foreach (string suffix in new[]{".lua",".lua.bak"}) {
+            string source=Join(dir,"AuctionDB"+suffix), target=Join(dir,"AHDBReforged"+suffix);
+            if (!File.Exists(source) || File.Exists(target)) continue;
+            string temp=target+"."+Guid.NewGuid().ToString("N");
+            File.Copy(source,temp);
+            File.Move(temp,target);
+        }
+    }
+    static void Migrate(string root) {
+        string wtf=Join(root,"WTF"), accounts=Join(wtf,"Account");
+        if (!Directory.Exists(accounts)) return;
+        CheckFolder(wtf); CheckFolder(accounts);
+        foreach (string account in Directory.GetDirectories(accounts)) {
+            CopySaves(account);
+            foreach (string realm in Directory.GetDirectories(account)) {
+                if (String.Equals(Path.GetFileName(realm),"SavedVariables",StringComparison.OrdinalIgnoreCase)) continue;
+                CheckFolder(realm);
+                foreach (string character in Directory.GetDirectories(realm)) CopySaves(character);
+            }
+        }
+    }
     internal static bool Install(string root) {
         root = Path.GetFullPath(root).TrimEnd('\\');
         if (!Valid(root)) throw new IOException("Select the _forever_ folder containing Wow.exe and Interface\\AddOns.");
-        string parent=Join(root,"Interface"), addons=Join(parent,"AddOns"), dest=Join(addons,"AuctionDB");
+        string parent=Join(root,"Interface"), addons=Join(parent,"AddOns"), dest=Join(addons,"AHDBReforged");
         CheckFolder(root); CheckFolder(parent); CheckFolder(addons);
         bool existing=Directory.Exists(dest);
+        string old=Join(addons,"AuctionDB");
+        bool upgrade=Directory.Exists(old);
+        if (upgrade) {
+            CheckFolder(old);
+            string manifest=Join(old,"AuctionDB.toc");
+            if (!File.Exists(manifest) || !File.ReadAllText(manifest).Contains("AHDB"))
+                throw new IOException("Unrecognized AuctionDB folder. No changes made.");
+        }
+        if ((upgrade || !existing) && IsWowRunning(root))
+            throw new IOException("Close WoW before the first AHDB Reforged installation.");
         if (existing) {
             CheckFolder(dest);
-            if (!File.Exists(Join(dest,"AuctionDB.toc"))) throw new IOException("Unrecognized AuctionDB folder. No changes made.");
+            if (!File.Exists(Join(dest,"AHDBReforged.toc"))) throw new IOException("Unrecognized AHDBReforged folder. No changes made.");
         }
-        string stage=Join(Path.GetTempPath(),"AuctionDB-Staging-"+Guid.NewGuid().ToString("N"));
+        string stage=Join(Path.GetTempPath(),"AHDBReforged-Staging-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stage);
         try {
             using(var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
@@ -90,10 +126,11 @@ internal static class Swap {
                     using(var input=entry.Open()) input.CopyTo(output);
                 }
             }
-            var toc=Join(stage,"AuctionDB.toc");
+            var toc=Join(stage,"AHDBReforged.toc");
             foreach(var line in File.ReadAllLines(toc))
                 if (line.EndsWith(".lua") && new FileInfo(Join(stage,line)).Length==0)
                     throw new IOException("Incomplete package.");
+            if (upgrade || !existing) Migrate(root);
             if (existing) {
                 var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var file in Directory.GetFiles(stage)) keep.Add(Path.GetFileName(file));
@@ -104,8 +141,18 @@ internal static class Swap {
                     }
                 }
             } else {
-                Directory.CreateDirectory(dest);
-                CopyDirectory(stage, dest);
+                string pending=Join(parent,"AHDBReforged-Staging-"+Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(pending);
+                CopyDirectory(stage,pending);
+                Directory.Move(pending,dest);
+            }
+            if (upgrade) {
+                string backup=Join(parent,"AHDBReforged-Backup-"+Guid.NewGuid().ToString("N"));
+                try { Directory.Move(old,backup); }
+                catch {
+                    if (!existing) Directory.Move(dest,backup+"-pending");
+                    throw;
+                }
             }
         } finally {
             try { Directory.Delete(stage, true); } catch (Exception) { }

@@ -5,14 +5,14 @@ import re
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
-addon = root / "AuctionDB"
-toc = (addon / "AuctionDB.toc").read_text(encoding="utf-8")
+addon = root / "AHDBReforged"
+toc = (addon / "AHDBReforged.toc").read_text(encoding="utf-8")
 version = re.search(r"^## Version: (\S+)", toc, re.M)[1]
 
 
-def package(path, prefix="AuctionDB/"):
+def package(path, prefix="AHDBReforged/"):
     files = [addon / name for name in toc.splitlines() if name.endswith(".lua")]
-    files += [addon / "AuctionDB.toc", *sorted(addon.glob("*.blp")), root / "LICENSE", root / "README.md"]
+    files += [addon / "AHDBReforged.toc", *sorted(addon.glob("*.blp")), root / "LICENSE", root / "README.md"]
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         for file in files:
             archive.write(file, prefix + file.name)

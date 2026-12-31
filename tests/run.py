@@ -7,7 +7,7 @@ def runtime():
  return l
 
 if __name__=="__main__":
- for p in Path("AuctionDB").glob("*.lua"): runtime().compile(p.read_bytes())
+ for p in Path("AHDBReforged").glob("*.lua"): runtime().compile(p.read_bytes())
  for p in Path("tests").glob("*.lua"):
   runtime().execute(p.read_bytes())
   print(p,"PASS")

@@ -264,7 +264,7 @@ end)
 ADB:On("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT", function() sent = sent + 1 end)
 
 -- AH queries from the Blizzard UI or other add-ons: leave the AH to them a bit. Other add-ons can also set
--- AuctionDB.ahBusy while they use the AH.
+-- AHDBReforged.ahBusy while they use the AH.
 for _, fn in ipairs({
   "SendBrowseQuery", "RequestMoreBrowseResults", "SendSearchQuery", "SendSellSearchQuery", "SearchForFavorites"
 }) do hooksecurefunc(C_AuctionHouse, fn, function() if not ours then lastForeign = GetTime() end end) end

@@ -87,7 +87,7 @@ local function client(name,sv)
     self:Fire("SCAN_TOTALS",{house=self.h,ts=ts})
   end
   for _,file in ipairs({"History","Comm","CacheCodec","GuildSync","GuildSections","GuildStats","Guild","Bug"}) do
-    setfenv(assert(loadfile("AuctionDB/"..file..".lua")),env)("AuctionDB",a)
+    setfenv(assert(loadfile("AHDBReforged/"..file..".lua")),env)("AHDBReforged",a)
   end
   a:Fire("LOGIN")
   return a

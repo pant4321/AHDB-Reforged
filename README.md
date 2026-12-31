@@ -8,7 +8,11 @@ RC12 targets WoW Forever. Everyone sharing guild prices needs RC12. Previous ver
 
 RC12 stops recording raw auctions for AHDBapp. Existing records remain subject to the saved data size limit. Use `/ahdb pause` in place of `/ahdb pausesell` and click Full Scan in place of `/ahdb deep`.
 
-Back up your existing AuctionDB SavedVariables with WoW closed. Extract the Forever ZIP into `_forever_/Interface/AddOns`. You should have `AuctionDB/AuctionDB.toc`. This fork uses the original folder and saved variable names. Install only one copy.
+**Upgrading from AuctionDB or RC11** — Close WoW and run AHDB-Reforged.exe before starting RC12. The installer copies account and character saves under the new filename, keeps existing Reforged saves, and moves the old addon to Interface/AHDBReforged-Backup-*.
+
+For a manual upgrade, close WoW, copy each AuctionDB.lua and AuctionDB.lua.bak in account and character SavedVariables folders to AHDBReforged.lua and AHDBReforged.lua.bak, then move the old AuctionDB addon outside AddOns. Keep the originals. Both addons use the same saved variable names, so only enable one.
+
+For a fresh install, extract the Forever ZIP into _forever_/Interface/AddOns. Verify AHDBReforged/AHDBReforged.toc. In WowUp use Install from URL with https://github.com/pant4321/AHDB-Reforged and select the Beta channel.
 
 Existing history is converted automatically on the next successful save. No migration command is required. After loading the update, use `/reload` and check `/ahdb storage` for the loaded history. Capacity is an estimate of the Lua constant limit, separate from history size on disk.
 

@@ -4,7 +4,7 @@ self = false
 
 -- Globals the addon defines.
 globals = {
-  "AuctionDB",
+  "AHDBReforged",
   "AuctionDBForeverSaved",
   "SLASH_AHDB1",
   "SlashCmdList",

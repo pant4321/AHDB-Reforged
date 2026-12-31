@@ -8,7 +8,7 @@ C_Timer={After=noop}
 C_Item={GetItemInfo=noop,GetItemInfoInstant=function(id)
   return id,id==929 and "Consumable" or "Trade Goods"
 end}
-assert(loadfile("AuctionDB/Market.lua"))("AuctionDB",a)
+assert(loadfile("AHDBReforged/Market.lua"))("AHDBReforged",a)
 local function up(fn,key)
   for i=1,50 do
     local name,value=debug.getupvalue(fn,i)

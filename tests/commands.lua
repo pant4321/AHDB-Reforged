@@ -6,12 +6,12 @@ function CreateFrame() return events end
 C_AddOns={GetAddOnMetadata=function() return "1.0.0-rc.1" end}
 SlashCmdList={}
 date=os.date
-for _,name in ipairs({"AuctionDB","Options","Bug","Size"}) do
-  assert(loadfile("AuctionDB/"..name..".lua"))("AuctionDB",A)
+for _,name in ipairs({"AHDBReforged","Options","Bug","Size"}) do
+  assert(loadfile("AHDBReforged/"..name..".lua"))("AHDBReforged",A)
 end
 local function load(settings)
   AuctionDBForeverSaved={settings=settings}
-  events:run("ADDON_LOADED","AuctionDB")
+  events:run("ADDON_LOADED","AHDBReforged")
 end
 load({})
 assert(SLASH_AHDBMARKET2=="/ah")

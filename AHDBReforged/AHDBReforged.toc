@@ -10,9 +10,9 @@
 ## OptionalDeps: BetterVendorPrice
 ## X-OpenSource-License: LGPLv3
 ## X-OpenSource-Releases: https://github.com/pant4321/AHDB-Reforged/releases
-## IconTexture: Interface\AddOns\AuctionDB\AuctionDB
+## IconTexture: Interface\AddOns\AHDBReforged\AHDBReforged
 ChatThrottleLib.lua
-AuctionDB.lua
+AHDBReforged.lua
 Scan.lua
 Browse.lua
 ScanUI.lua

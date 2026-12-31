@@ -20,7 +20,7 @@ function sell:IsVisible() return self.visible end
 function sell:HookScript(k,f) self[k]=f end
 AuctionHouseFrame={ItemSellFrame=sell}
 for _,file in ipairs({"Scan","Browse","ScanUI"}) do
-  assert(loadfile("AuctionDB/"..file..".lua"))("AuctionDB",a)
+  assert(loadfile("AHDBReforged/"..file..".lua"))("AHDBReforged",a)
 end
 a:Fire("LOGIN")
 a.ahOpen,a.house,a.scanButton=true,"Alliance",true
@@ -51,7 +51,7 @@ assert(a.cmd.partial and a.cmd.browse and a.cmd.scan)
 CreateFrame=function() return {Hide=noop,SetScript=noop} end
 TooltipDataProcessor={AddTooltipPostCall=noop}
 Enum={TooltipDataType={Item=1}}
-assert(loadfile("AuctionDB/Economy.lua"))("AuctionDB",a)
+assert(loadfile("AHDBReforged/Economy.lua"))("AHDBReforged",a)
 function a:OpenMarketTab(mode) self.mode=mode end
 a.cmd.craft(a)
 assert(a.mode==3)
@@ -67,7 +67,7 @@ ChatThrottleLib={SendAddonMessage=function(_,prio,prefix,msg,channel,to,queue,cb
   if prio=="BULK" then pending[1]=cb else cb(nil,true) end
 end}
 function a:GuildSendAllowed() return true end
-assert(loadfile("AuctionDB/Comm.lua"))("AuctionDB",a)
+assert(loadfile("AHDBReforged/Comm.lua"))("AHDBReforged",a)
 a:SendGroup("GUILD","K","payload",nil,"guild",function() end)
 a:SendGroup("GUILD","D","request",nil,"guild")
 a:Send("Friend","H","1",string.rep("x",300))
@@ -136,7 +136,7 @@ do
   assert(house.browsePrices.data:find("929,300,10") and not a.scanState)
   assert(house.browsePrices.data:find("6289,74,6"))
   TooltipDataProcessor.AddTooltipPostCall=function(_,fn) tip=fn end
-  assert(loadfile("AuctionDB/Tooltip.lua"))("AuctionDB",a)
+  assert(loadfile("AHDBReforged/Tooltip.lua"))("AHDBReforged",a)
   a.db.tooltip=true
   a.db.showHistory=false
   a.PlayerHouse=function() return "Neutral" end

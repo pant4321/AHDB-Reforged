@@ -95,7 +95,7 @@ local function build(host)
     frame:SetAllPoints(host)
     H=host:GetHeight()-NOT_PLOT
   else
-    frame = CreateFrame("Frame", "AuctionDBItemFrame", UIParent, "BackdropTemplate")
+    frame = CreateFrame("Frame", "AHDBReforgedItemFrame", UIParent, "BackdropTemplate")
     local size = savedState().size or {FW, FH}
     frame:SetSize(math.max(FW, math.min(maxW, size[1])), math.max(FH, math.min(maxH, size[2])))
     H = frame:GetHeight() - NOT_PLOT
@@ -128,7 +128,7 @@ local function build(host)
       f:StopMovingOrSizing()
       savePlace(f)
     end)
-    tinsert(UISpecialFrames, "AuctionDBItemFrame") -- Escape closes it
+    tinsert(UISpecialFrames, "AHDBReforgedItemFrame") -- Escape closes it
 
     local grip = CreateFrame("Button", nil, frame)
     grip:SetSize(16, 16)

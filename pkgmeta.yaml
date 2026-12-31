@@ -1,4 +1,4 @@
-package-as: AuctionDB
+package-as: AHDBReforged
 
 ignore:
     - installer
@@ -12,9 +12,9 @@ ignore:
     - README.md
     - screenshots
     - .github
-    - AuctionDB/.luacheckrc
+    - AHDBReforged/.luacheckrc
 
 move-folders:
-  AuctionDB/AuctionDB: AuctionDB
+  AHDBReforged/AHDBReforged: AHDBReforged
 
 enable-nolib-creation: no

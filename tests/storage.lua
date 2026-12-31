@@ -2,7 +2,7 @@
 local a = {Print=function() end, Debug=function() end}
 function a:On(_, fn) self.logout=fn end
 function a:AddCommand(_,fn) self.command=fn end
-assert(loadfile("AuctionDB/Size.lua"))("AuctionDB",a)
+assert(loadfile("AHDBReforged/Size.lua"))("AHDBReforged",a)
 a:OpenHistory({})
 assert(a:StorageSummary():find("New database"))
 local h={items={},daily={},scans={{123,4,5}}}

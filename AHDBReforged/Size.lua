@@ -247,7 +247,7 @@ ADB:AddCommand("storage",function(self,rest)
   if rest=="legacy" then
     if countConstants(self.sv)>BUDGET then return self:Print("Too large for safe legacy export.") end
     self.legacyExport=true
-    return self:Print("Legacy export requested. Exit WoW now, then back up AuctionDB.lua before switching versions.")
+    return self:Print("Legacy export requested. Exit WoW now, then back up AHDBReforged.lua before switching versions.")
   end
   if rest=="packed" then self.legacyExport=nil end
   if not original or not original.packedVersion then
